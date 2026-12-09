@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% block content %}
+{% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
+  <h2>مطابقة تقرير Excel مع قاعدة البيانات</h2>
+  <p>يمكن مقارنة الحركات الواردة في الملف الأصلي مع الشهر والمحافظة المختارين دون تعديل المعاملات.</p>
+  <form action="{{ url_for('reconcile') }}" method="post" enctype="multipart/form-data" style="display:flex;gap:12px;flex-wrap:wrap">
+    <input name="file" type="file" accept=".xlsx" required>
+    <input name="sheet" value="MillTRans" aria-label="اسم شيت الحركات">
+    <button class="btn" type="submit">تنزيل تقرير المطابقة Excel</button>
+  </form>
+</section>{% endif %}
+<div class="heading"><div><h1>استيراد البيانات</h1><p>رفع ملفات تعريف المطاحن أو الحركات اليومية بصيغة XLSX</p></div></div>
+{% if can_add %}<section class="panel">
+  <form action="{{ url_for('uploads') }}" method="post" enctype="multipart/form-data" class="uploadform">
+    <label>نوع الملف
+      <select name="kind" id="kind" onchange="document.getElementById('sheet').value=this.value==='mills'?'MillsData':'MillTRans'">
+        <option value="transactions">الحركات اليومية</option><option value="mills">تعريف المطاحن</option>
+      </select>
+    </label>
+    <label>اسم الشيت<input name="sheet" id="sheet" value="MillTRans"></label>
+    <label>ملف Excel<input name="file" type="file" accept=".xlsx" required></label>
+    <button class="btn" type="submit">بدء الاستيراد</button>
+  </form>
+  <p class="hint">ابدأ باستيراد MillsData ثم MillTRans عند الاستخدام الأول. لا تُكرر الحركات المطابقة عند إعادة رفعها.</p>
+</section>{% else %}<section class="panel"><p class="hint">حسابك لا يملك صلاحية إضافة بيانات المطاحن. يمكنك استعراض سجل الاستيراد فقط.</p></section>{% endif %}
+<section class="panel">
+  <h3>مهام الاستيراد في الخلفية</h3>
+  <p class="hint">تُحدّث الحالة كل 3 ثوانٍ. حذف المهمة المكتملة لا يحذف المعاملات.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>الملف</th><th>الحالة</th><th>التقدم</th><th>المُدخل</th><th>المتجاوز</th><th>الأجهزة المجهولة</th><th>التقرير</th><th>حذف</th></tr></thead>
+    <tbody id="import-job-rows">
+    {% for job in jobs %}
+      <tr><td>{{ job.filename }}</td><td>{{ job.status }}</td><td>{{ job.processed }} / {{ job.total }}</td>
+        <td>{{ job.inserted }}</td><td>{{ job.skipped }}</td><td>{{ job.unknown }}</td>
+        <td>{% if job.kind == 'transactions' %}<a href="{{ url_for('download_import_issues', batch_id=job.id) }}">تقرير الأخطاء</a>{% else %}—{% endif %}</td>
+        <td>{% if job.status not in ('running','queued') %}{% if can_delete %}<form method="post" action="{{ url_for('delete_upload_history', batch_id=job.id) }}" onsubmit="return confirm('حذف سجل المهمة فقط دون المساس بالحركات؟')"><button class="btn" type="submit">حذف</button></form>{% else %}—{% endif %}{% else %}قيد التنفيذ{% endif %}</td>
+      </tr>
+    {% else %}<tr><td colspan="8">لا توجد مهام حتى الآن</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<section class="panel">
+  <h3>سجل عمليات الاستيراد</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>التاريخ</th><th>الملف</th><th>المُدخل</th><th>المتجاوز</th><th>الأجهزة المجهولة</th><th>الأخطاء</th><th>تقرير الأخطاء</th><th>حذف السجل</th></tr></thead>
+    <tbody>
+    {% for b in batches %}
+    <tr><td>{{ b.created_at }}</td><td>{{ b.file_name }}</td><td>{{ b.inserted }}</td><td>{{ b.skipped }}</td><td>{{ b.unknown }}</td><td>{{ b.issue_count }}</td>
+      <td><a href="{{ url_for('download_import_issues', batch_id=b.id) }}">تنزيل Excel</a></td>
+      <td>{% if can_delete %}<form method="post" action="{{ url_for('delete_upload_history', batch_id=b.id) }}" onsubmit="return confirm('حذف بيانات سجل الاستيراد فقط دون حذف حركات المطاحن؟')"><button class="btn" type="submit">حذف السجل</button></form>{% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="8">لا توجد عمليات استيراد</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+<section class="panel">
+  <h3>ملاحظات الأجهزة غير المعروفة</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>الدفعة</th><th>الصف</th><th>الجهاز</th><th>السبب</th></tr></thead>
+    <tbody>{% for a in audit %}<tr><td>{{ a.batch_id[:8] if a.batch_id else '' }}</td><td>{{ a.source_row }}</td><td>{{ a.terminal_id }}</td><td>{{ a.reason }}</td></tr>
+    {% else %}<tr><td colspan="4">لا توجد ملاحظات</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<script>
+(function(){
+  const target = document.getElementById('import-job-rows');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const statusNames = {queued:'في الانتظار',running:'جارٍ الاستيراد',completed:'مكتمل',failed:'فشل',interrupted:'متوقف'};
+  const issuesPrefix = {{ url_for('download_import_issues', batch_id='BATCHID') | tojson }};
+  const canDelete = {{ can_delete | tojson }};
+  const deletePattern = {{ url_for('delete_upload_history', batch_id='BATCHID') | tojson }};
+  async function refresh(){
+    try {
+      const response = await fetch({{ url_for('import_jobs_api') | tojson }}, {cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      target.innerHTML = data.map(j => {
+        const percent = j.total ? Math.min(100,Math.round(j.processed / j.total * 100)) : 0;
+        const report = j.kind === 'transactions' ? `<a href="${issuesPrefix.replace('BATCHID',encodeURIComponent(j.id))}">تقرير الأخطاء</a>` : '—';
+        const remove = ['running','queued'].includes(j.status) ? 'قيد التنفيذ' : !canDelete ? '—' :
+          `<form method="post" action="${deletePattern.replace('BATCHID',encodeURIComponent(j.id))}" onsubmit="return confirm('حذف السجل فقط دون المساس بالحركات؟')"><button class="btn" type="submit">حذف</button></form>`;
+        return `<tr><td>${esc(j.filename)}</td><td>${esc(statusNames[j.status] || j.status)}${j.error_message?'<p class="hint">'+esc(j.error_message)+'</p>':''}</td><td><progress value="${j.processed}" max="${Math.max(j.total,j.processed,1)}"></progress> ${j.processed} / ${j.total} (${percent}%)</td><td>${j.inserted}</td><td>${j.skipped}</td><td>${j.unknown}</td><td>${report}</td><td>${remove}</td></tr>`;
+      }).join('') || '<tr><td colspan="8">لا توجد مهام</td></tr>';
+    } catch(e) { /* show previously loaded records if offline */ }
+  }
+  refresh();setInterval(refresh,3000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% block title %}لوحة المتابعة{% endblock %}{% block body %}
+<h2>لوحة المتابعة</h2>
+<form class="f"><label>من تاريخ<input type="date" name="from" value="{{d1}}"></label><label>إلى تاريخ<input type="date" name="to" value="{{d2}}"></label>
+<button>تطبيق</button><a class="btn g" href="{{url_for('dashboard')}}">الكل</a>
+<span class="mut">(الفترة تؤثر على العمليات والتجار النشطين)</span></form>
+<h3 style="margin-top:6px">① الطلبات والردود</h3>
+<div class="grid">
+<div class="kpi a"><small>إجمالي التجار المسجلين</small><b>{{k.merchants|num}}</b><small>منهم بطلب: {{k.requested|num}}</small></div>
+<div class="kpi b"><small>التجار الذين تم الرد عليهم</small><b>{{k.responded|num}}</b><small>CICO: {{k.resp_cico|num}} · PSP: {{k.resp_psp|num}}</small></div>
+<div class="kpi c"><small>طلبات بانتظار الرد</small><b>{{k.pending|num}}</b><a href="{{url_for('merchants',status='pending')}}">عرض</a></div>
+<div class="kpi a" style="border-top-color:var(--err)"><small>تم رفض الطلب</small><b>{{k.rejected|num}}</b><a href="{{url_for('merchants',status='rejected')}}">عرض</a></div>
+<div class="kpi a"><small>ردود بدون طلب</small><b>{{k.noreq|num}}</b><a href="{{url_for('merchants',status='noreq')}}">عرض</a></div>
+</div>
+<h3>② العمليات</h3>
+<div class="grid">
+<div class="kpi d"><small>العملاء النشطين (لهم عمليات)</small><b>{{k.active|num}}</b><small>CICO: {{k.active_cico|num}} · PSP: {{k.active_psp|num}}</small></div>
+<div class="kpi a"><small>عدد العمليات</small><b>{{k.tx|num}}</b></div>
+<div class="kpi b"><small>إجمالي المبالغ</small><b>{{k.amount|num}}</b><small>جنيه</small></div>
+</div>
+<div class="card"><h3>إحصائيات العمليات حسب النوع</h3><div class="tw"><table>
+<tr><th>النوع</th><th>الخدمة</th><th>عدد العمليات</th><th>إجمالي المبلغ</th><th>متوسط العملية</th><th>تجار نشطين</th><th>طرفيات</th></tr>
+{% for r in bytype %}<tr><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{% if r.service_type=='Cash Out' %}صرف (Cash Out){% elif r.service_type=='Cash In' %}إيداع (Cash In){% elif r.service_type=='Sale' %}بيع (Sale){% else %}{{r.service_type}}{% endif %}</td>
+<td>{{r.c|num}}</td><td>{{r.s|money}}</td><td>{{r.av|money}}</td><td>{{r.merchants|num}}</td><td>{{r.terms|num}}</td></tr>
+{% else %}<tr><td colspan="7" class="mut">لا توجد عمليات — ارفع ملف يبدأ بـ 3</td></tr>{% endfor %}</table></div></div>
+<div class="two">
+<div class="card"><h3>أعلى التجار نشاطاً</h3><div class="tw"><table><tr><th>التاجر</th><th>المحافظة</th><th>النوع</th><th>العمليات</th><th>المبلغ</th></tr>
+{% for r in top %}<tr><td><a href="{{url_for('merchant',mid=r.id)}}">{{r.name_ar or r.name_en}}</a></td><td>{{r.governorate}}</td>
+<td>{% for t in r.types.split(',') %}<span class="badge {{t}}">{{t}}</span>{% endfor %}</td><td>{{r.c|num}}</td><td>{{r.s|num}}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">لا يوجد تجار نشطين مربوطين بعد</td></tr>{% endfor %}</table></div>
+<p><a href="{{url_for('merchants',status='active')}}">عرض كل العملاء النشطين ←</a></p></div>
+<div class="card"><h3>النشاط حسب المحافظة (تجار مربوطين)</h3><div class="tw"><table><tr><th>المحافظة</th><th>تجار</th><th>العمليات</th><th>المبلغ</th></tr>
+{% for r in govs %}<tr><td>{{r.g}}</td><td>{{r.merchants}}</td><td>{{r.c|num}}</td><td>{{r.s|num}}</td></tr>
+{% else %}<tr><td colspan="4" class="mut">—</td></tr>{% endfor %}</table></div></div></div>
+<div class="card"><h3>العمليات اليومية</h3><div class="tw"><table><tr><th>التاريخ</th><th>العمليات</th><th>CICO</th><th>PSP</th><th>المبلغ</th><th style="width:30%"></th></tr>
+{% for r in daily %}<tr><td>{{r.d}}</td><td>{{r.c|num}}</td><td>{{r.cico|num}}</td><td>{{r.psp|num}}</td><td>{{r.s|num}}</td><td><div class="bar" style="width:{{(r.c*100/mx)|round}}%"></div></td></tr>
+{% else %}<tr><td colspan="6" class="mut">—</td></tr>{% endfor %}</table></div></div>
+<div class="card" style="border-color:#fcd34d"><h3>عمليات غير مربوطة بتاجر: {{k.unl_tx|num}} عملية على {{k.unl_terms|num}} طرفية</h3>
+<p class="mut">طرفيات لها عمليات ولا يوجد لها ملف رد (TID/MID) مسجل. بمجرد رفع الرد الخاص بها يتم ربطها تلقائياً.</p>
+<div class="tw"><table><tr><th>TID</th><th>MID</th><th>النوع</th><th>الاسم في العملية</th><th>العنوان</th><th>العمليات</th><th>المبلغ</th><th></th></tr>
+{% for r in unl %}<tr><td>{{r.termid}}</td><td>{{r.entityid}}</td><td><span class="badge {{r.op}}">{{r.op}}</span></td><td>{{r.nm}}</td><td>{{r.addr}}</td><td>{{r.c|num}}</td><td>{{r.s|num}}</td>
+<td><a href="{{url_for('transactions',q=r.termid,linked='0')}}">عرض</a></td></tr>
+{% else %}<tr><td colspan="8" class="mut">لا يوجد</td></tr>{% endfor %}</table></div>
+{% if k.unl_tx %}<p><a href="{{url_for('transactions',linked='0')}}">كل العمليات غير المربوطة ←</a></p>{% endif %}</div>
+{% endblock %}

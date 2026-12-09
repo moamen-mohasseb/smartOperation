@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% block content %}<div class="heading"><div><h1>بيانات المطاحن</h1><p>محافظة {{selected_region}} • من {{month_start}} إلى {{month_end}} • قائمة الأجهزة والمطاحن المسجلة والمستوردة</p></div>{% if can_add %}<a class="btn" href="{{ request.script_root }}/uploads">تحديث بيانات المطاحن</a>{% endif %}</div>{% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
+ <h2>إضافة مطحن جديد</h2>
+ <p class="hint">للمدير ولمن مُنح صلاحية الإضافة — يُضاف المطحن دون تعديل بيانات المطاحن أو الحركات الموجودة.</p>
+ <form action="{{ url_for('add_mill_manual') }}" method="post" class="uploadform">
+  <input type="hidden" name="csrf_token" value="{{ session.get('mills_add_csrf', '') }}">
+  <label>رقم الجهاز (Terminal ID)<input name="terminal_id" maxlength="50" pattern="[A-Za-z0-9_-]+" placeholder="CO000320" required></label>
+  <label>اسم المطحن / الاسم القانوني<input name="mill_name" maxlength="200" required></label>
+  <label>المحافظة<input name="region" maxlength="100" list="mills-regions" required></label>
+  <datalist id="mills-regions">{% for region in available_regions %}<option value="{{ region }}">{% endfor %}</datalist>
+  <label>الحالة<select name="status"><option value="نشط">نشط</option><option value="متوقف">متوقف</option></select></label>
+  <button class="btn" type="submit">حفظ المطحن الجديد</button>
+ </form>
+</section>{% endif %}<section class="panel"><div class="tablewrap"><table><thead><tr><th>الجهاز</th><th>اسم المطحن / التاجر</th><th>المحافظة</th><th>الحالة</th><th>الحركات</th><th>المبالغ</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="{{ request.script_root }}/transactions?terminal={{r.terminal_id}}">{{r.terminal_id}}</a></td><td>{{r.mill_name}}</td><td>{{r.region}}</td><td>{{r.status}}</td><td>{{r.n|number}}</td><td>{{r.amount|egp}}</td></tr>{% else %}<tr><td colspan="6">لا توجد مطاحن بعد</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}

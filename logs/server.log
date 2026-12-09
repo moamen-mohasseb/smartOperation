@@ -1,0 +1,29 @@
+
+===== SMART server starting 2026-11-19 09:40:22 =====
+SMART Server -> http://10.43.34.23:5055
+
+===== SMART server starting 2026-11-22 08:27:28 =====
+SMART Server -> http://10.43.34.23:5055
+
+===== SMART server starting 2026-11-23 08:51:53 =====
+SMART Server -> http://10.43.34.23:5055
+
+===== SMART server starting 2026-11-23 08:54:15 =====
+SMART Server -> http://10.43.34.23:5055
+ERROR:mills_module:Import job 908175dc-4c56-4bb0-ba08-5f03ef830536 failed
+Traceback (most recent call last):
+  File "E:\branch\Manger mangement\SMART_Unified_Branch_System_V5\mills_app\app.py", line 607, in _run_import_job
+    _stream_import_transactions(job_id,file_path,sheet,filename)
+  File "E:\branch\Manger mangement\SMART_Unified_Branch_System_V5\mills_app\app.py", line 621, in _stream_import_transactions
+    if sheet not in wb.sheetnames:raise ValueError('الشيت غير موجود: '+sheet)
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: الشيت غير موجود: mills
+
+===== SMART server starting 2026-11-25 09:32:30 =====
+SMART Server -> http://10.43.34.23:5055
+
+===== SMART server starting 2026-11-29 13:33:32 =====
+SMART Server -> http://10.43.34.23:5055
+
+===== SMART server starting 2026-12-06 08:28:10 =====
+SMART Server -> http://10.43.34.23:5055

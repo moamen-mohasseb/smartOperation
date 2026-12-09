@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}التجار{% endblock %}{% block body %}
+<h2>التجار <small class="mut">({{total|num}})</small></h2>
+<form class="f"><label>بحث (اسم، رقم قومي، هاتف، TID، MID، كود ضامن، مسلسل)<input name="q" value="{{q}}" size="38"></label>
+<label>الحالة<select name="status"><option value="">الكل</option>
+{% for v,t in [('responded','تم الرد'),('pending','بانتظار الرد'),('rejected','تم رفض الطلب'),('active','نشط (له عمليات)'),('inactive','تم الرد ولا عمليات'),('noreq','رد بدون طلب')] %}<option value="{{v}}" {{'selected' if status==v}}>{{t}}</option>{% endfor %}</select></label>
+<label>نوع المفتاح<select name="type"><option value="">الكل</option><option value="CICO" {{'selected' if typ=='CICO'}}>CICO</option><option value="PSP" {{'selected' if typ=='PSP'}}>PSP</option></select></label>
+<button>بحث</button></form>
+<div class="card tw"><table><tr><th>#</th><th>التاجر</th><th>الرقم القومي</th><th>الهاتف</th><th>المحافظة</th><th>النشاط</th><th>مفاتيح CICO (H)</th><th>مفاتيح PSP (SM)</th><th>الحالة</th><th>العمليات</th><th>المبلغ</th></tr>
+{% for m in rows %}<tr><td>{{m.id}}</td><td><a href="{{url_for('merchant',mid=m.id)}}">{{m.name_ar or m.name_en}}</a><br><small class="mut">{{m.name_en if m.name_ar}}</small></td>
+<td>{{m.national_id}}</td><td>{{m.phone}}</td><td>{{m.governorate}}</td><td>{{m.activity}}</td>
+<td>{% for t in (m.cico_tids or '').split() %}<span class="badge CICO">{{t}}</span>{% endfor %}</td>
+<td>{% for t in (m.psp_tids or '').split() %}<span class="badge PSP">{{t}}</span>{% endfor %}</td>
+<td>{% if m.rejected %}<span class="badge rej">تم رفض الطلب</span>{% elif m.nkeys %}<span class="badge ok">تم الرد</span>{% else %}<span class="badge wait">بانتظار الرد</span>{% endif %}{% if not m.has_request %}<br><span class="badge no">بدون طلب</span>{% endif %}</td>
+<td>{{m.tx_count|num}}</td><td>{{m.tx_sum|num}}</td></tr>
+{% else %}<tr><td colspan="11" class="mut">لا توجد نتائج</td></tr>{% endfor %}</table>
+{% include "pager.html" %}</div>{% endblock %}

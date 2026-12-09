@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}رفع الملفات{% endblock %}{% block body %}
+<h2>رفع الملفات</h2>
+<div class="card">
+<form method="post" enctype="multipart/form-data">
+<div class="drop"><p><b>اختر ملف أو أكثر</b> — يصنّف النظام كل ملف إلكترونياً من <u>محتواه</u> (أعمدته) بغض النظر عن اسمه</p>
+<p class="mut">
+<span class="badge CICO">طلب</span> بيانات التجار والمستندات &nbsp;
+<span class="badge ok">رد</span> يحتوي TID/MID (<b>H…</b> = CICO ، <b>SM…</b> = PSP) &nbsp;
+<span class="badge PSP">عمليات</span> SERVICE_TYPE / TERMID / AMOUNT …</p>
+<input type="file" name="files" multiple accept=".xlsx,.xlsm" required></div>
+<p><button>رفع ومعالجة</button></p></form>
+<p class="mut">ترتيب المعالجة تلقائي: الطلبات ← الردود ← العمليات. إعادة رفع نفس الملف آمنة (لا تتكرر السجلات).</p></div>
+{% if results %}<div class="card"><h3>نتيجة المعالجة</h3><div class="tw"><table>
+<tr><th>الملف</th><th>النوع</th><th>الصفوف</th><th>جديد</th><th>محدّث</th><th>متجاهل</th><th>تفاصيل</th></tr>
+{% for r in results %}{% if r.error %}<tr><td>{{r.filename}}</td><td colspan="6" style="color:var(--err)">{{r.msg}}</td></tr>
+{% else %}<tr><td>{{r.filename}}</td><td>{{r.kind|kind_ar}}</td><td>{{r.total}}</td><td>{{r.new}}</td><td>{{r.updated}}</td><td>{{r.skipped}}</td><td>{{r.extra}}</td></tr>{% endif %}{% endfor %}
+</table></div></div>{% endif %}{% endblock %}

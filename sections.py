@@ -1,0 +1,92 @@
+"""One registry of SMART sections.  The access guard, the menus, the home cards, the sub-app
+sidebars and the users screen all read from here, so they can never disagree.
+
+Permission keys are  <section>_view  (open + read the section)  plus the action keys listed below.
+A section's other keys only make sense when its _view key is on.
+"""
+SECTIONS=(
+ {'key':'cash','label':'الخزينة الرئيسية','title':'الخزينة والمصروفات Petty Cash','url':'/cash/','prefixes':('/cash',),
+  'desc':'كشف فترات التسوية، إدخال الوارد والمنصرف، تفاصيل المشتريات، الأرصدة وتقارير Excel.','button':'فتح قسم الخزينة',
+  'actions':(('cash_edit','تعديل: إدخال الحركات والاستيراد وتسوية العهدة وضبط الأرصدة'),),
+  'extra':(('cash_edit','تسجيل حركة جديدة','/cash/daily-entry'),)},
+ {'key':'allowances','label':'عهد الموظفين','title':'عهد الموظفين','url':'/advances/','prefixes':('/advances',),
+  'desc':'تسليم عهد للموظفين ومراقبة الصرف والاعتماد والمرتجع.','button':'فتح العهد',
+  'actions':(('allowances_edit','تعديل: تسليم العهد واعتماد المصروفات ورفضها وتسجيل المرتجع'),),'extra':()},
+ {'key':'requests','label':'طلبات الموظفين','title':'طلبات الموظفين','url':'/staff-cash/manager','prefixes':('/staff-cash',),
+  'desc':'طلبات العهدة وطلبات مراجعة المصروفات بانتظار الاعتماد.','button':'فتح الطلبات',
+  'actions':(('requests_edit','تعديل: اعتماد الطلبات ورفضها'),),'extra':()},
+ {'key':'reserve','label':'الخزينة المجنبة','title':'الخزينة المجنبة','url':'/reserve/','prefixes':('/reserve',),
+  'desc':'رصيد افتتاحي وحركات مستقلة ومقارنة معلوماتية مع الرئيسية.','button':'فتح المجنب',
+  'actions':(('reserve_edit','تعديل: إضافة حركات المجنب وضبط رصيده'),),'extra':()},
+ {'key':'evaluation','label':'تقييم الموظفين','title':'تقييم الموظفين','url':'/evaluation-section',
+  'prefixes':('/evaluation','/criteria','/employees','/goals','/reports','/legacy','/settings'),
+  'desc':'إدارة الموظفين، المعايير، الأوزان، التقييم الشهري والتقارير وKPI.','button':'فتح قسم التقييمات',
+  'actions':(('evaluation_edit','تعديل: التقييمات والمعايير والموظفون والأهداف والإعدادات'),),'extra':()},
+ {'key':'mills','label':'تحليل المطاحن','title':'تحليل المطاحن','url':'/mills-analytics/','prefixes':('/mills-analytics',),
+  'desc':'لوحة المطاحن والحركات والمطابقة والتقارير السابقة.','button':'فتح برنامج المطاحن',
+  'actions':(('mills_add','إضافة بيانات (استيراد الحركات وتعريف المطاحن، إضافة مطحن يدويًا، مطابقة Excel)'),('mills_delete','حذف سجلات الاستيراد'),('mills_settings','تغيير حساسية اكتشاف التكرار')),'extra':()},
+ {'key':'merchants','label':'التجار والعمليات','title':'التجار والعمليات','url':'/merchant-system/','prefixes':('/merchant-system',),
+  'desc':'تسجيل التجار (CICO وقبول البطاقات PSP)، رفع الطلبات والردود والعمليات، والاستعلام والتقارير.','button':'فتح نظام التجار',
+  'actions':(('merchants_add','رفع الملفات وإضافة الردود ورفض الطلبات'),('merchants_delete','حذف المفاتيح وحذف ملفات العمليات بكل عملياتها')),'extra':()},
+)
+
+VIEW_LABEL='تشغيل القسم (الوصول والعرض)'
+PERM_GROUPS=tuple((s['label'],((s['key']+'_view',VIEW_LABEL),)+tuple(s['actions'])) for s in SECTIONS)
+PERM_KEYS=tuple(k for _,items in PERM_GROUPS for k,_ in items)
+SECTION_KEYS=tuple(s['key'] for s in SECTIONS)
+
+def perm_section(key):return key.split('_',1)[0]
+
+def visible_sections(perms):
+ return [s for s in SECTIONS if s['key']+'_view' in perms]
+
+def nav_payload(perms):
+ return [{'key':s['key'],'label':s['label'],'url':s['url']} for s in visible_sections(perms)]
+
+# ---- Flask endpoints of the main app that belong to a section ----
+EVAL_ENDPOINTS={'evaluation_home','evaluation','dashboard','employees','edit_employee','criteria','reports','legacy_report','goals','settings','export_csv'}
+EDIT_GET={'cash.edit_page','cash.daily_entry','cash.import_page','cash.category_page','settlements.mark','settlements.mark_confirm',
+          'allowances.give','allowances.return_cash','allowances.review','edit_employee'}
+ADMIN_ONLY={'manage_users','server_settings','download_backup','cash.backup'}
+ALWAYS={'change_password','main_sections'}
+
+def endpoint_section(ep):
+ if not ep:return None
+ if ep.startswith(('cash.','settlements.')):return 'cash'
+ if ep.startswith('allowances.'):return 'allowances'
+ if ep.startswith('reserve.'):return 'reserve'
+ if ep in ('staff_requests.manager','staff_requests.decide'):return 'requests'
+ if ep in EVAL_ENDPOINTS:return 'evaluation'
+ return None
+
+def authorize(ep,method,perms):
+ """True when an account holding `perms` may call endpoint `ep` with `method`."""
+ sec=endpoint_section(ep)
+ if not sec or ep in ADMIN_ONLY or sec+'_view' not in perms:return False
+ if method not in ('GET','HEAD') or ep in EDIT_GET:return sec+'_edit' in perms
+ return True
+
+EDITABLE={'cash','allowances','requests','reserve','evaluation'}
+def readonly_section(ep,perms):
+ """Section key when the account may open this page but only read it (no *_edit permission)."""
+ sec=endpoint_section(ep)
+ return sec if sec in EDITABLE and sec+'_view' in perms and sec+'_edit' not in perms else None
+
+# ---- the shared staff account: switchable pieces of its own screens ----
+STAFF_GROUP=('الموظفون (حساب مشترك)',(
+ ('staff_custody','عهدتي: إجمالي العهد وإضافة مصروف وتفاصيل العهدة'),
+ ('staff_requests','طلب عهدة وطلباتي ومراجعة المصروفات'),
+ ('staff_treasury','الخزينة والمصروفات (عرض فقط)'),
+ ('staff_mills','لوحة تحكم مطاحن الأقصر (قراءة فقط)')))
+STAFF_KEYS=tuple(k for k,_ in STAFF_GROUP[1])
+STAFF_ENDPOINTS={'allowances.home':'staff_custody','allowances.select':'staff_custody','allowances.detail':'staff_custody',
+ 'allowances.export':'staff_custody','allowances.add_expense':'staff_custody',
+ 'staff_requests.my_requests':'staff_requests','staff_requests.request_advance':'staff_requests','staff_requests.request_review':'staff_requests',
+ 'staff_requests.home':'staff_treasury'}
+
+# ---- extra manager-style sections that may be switched on for the shared staff account ----
+# (allowances / requests / mills are not offered: the staff account already has its own employee-mode
+#  versions of them, and mixing the two modes would show the wrong pages)
+STAFF_EXTRA_SECTIONS=('cash','reserve','evaluation','merchants')
+STAFF_EXTRA_GROUPS=tuple(g for g,s in zip(PERM_GROUPS,SECTIONS) if s['key'] in STAFF_EXTRA_SECTIONS)
+STAFF_EXTRA_KEYS=tuple(k for _,items in STAFF_EXTRA_GROUPS for k,_ in items)

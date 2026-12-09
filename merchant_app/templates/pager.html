@@ -1,0 +1,4 @@
+{% if pages>1 %}<div class="pager">
+{% if page>1 %}<a class="btn g" href="?{{qs}}&page={{page-1}}">السابق</a>{% endif %}
+<span>صفحة {{page}} من {{pages}}</span>
+{% if page<pages %}<a class="btn g" href="?{{qs}}&page={{page+1}}">التالي</a>{% endif %}</div>{% endif %}

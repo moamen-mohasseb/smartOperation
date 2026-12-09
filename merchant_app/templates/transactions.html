@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}الاستعلام عن العمليات{% endblock %}{% block body %}
+<h2>الاستعلام عن العمليات</h2>
+<form class="f"><label>بحث (اسم، رقم قومي، هاتف، TID، MID، RefNum، كارت)<input name="q" value="{{a.get('q','')}}" size="34"></label>
+<label>النوع<select name="type"><option value="">الكل</option><option value="CICO" {{'selected' if a.get('type')=='CICO'}}>CICO</option><option value="PSP" {{'selected' if a.get('type')=='PSP'}}>PSP</option></select></label>
+<label>الخدمة<select name="service"><option value="">الكل</option>{% for v in ['Cash In','Cash Out','Sale'] %}<option {{'selected' if a.get('service')==v}}>{{v}}</option>{% endfor %}</select></label>
+<label>من<input type="date" name="from" value="{{a.get('from','')}}"></label><label>إلى<input type="date" name="to" value="{{a.get('to','')}}"></label>
+<label>الربط<select name="linked"><option value="">الكل</option><option value="1" {{'selected' if a.get('linked')=='1'}}>مربوطة بتاجر</option><option value="0" {{'selected' if a.get('linked')=='0'}}>غير مربوطة</option></select></label>
+<input type="hidden" name="merchant_id" value="{{a.get('merchant_id','')}}"><input type="hidden" name="batch_id" value="{{a.get('batch_id','')}}">
+<button>بحث</button></form>
+<div class="grid"><div class="kpi a"><small>عدد النتائج</small><b>{{tot[0]|num}}</b></div><div class="kpi b"><small>إجمالي المبلغ</small><b>{{tot[1]|num}}</b></div><div class="kpi d"><small>عدد التجار</small><b>{{tot[2]|num}}</b></div></div>
+<div class="card tw"><table><tr><th>التاريخ</th><th>النوع</th><th>الخدمة</th><th>المبلغ</th><th>TID</th><th>MID</th><th>التاجر</th><th>الرقم القومي</th><th>الهاتف</th><th>المحافظة</th><th>النشاط</th><th>RefNum</th><th>الكارت</th></tr>
+{% for r in rows %}<tr><td>{{r.local_date}}<br><small class="mut">{{r.local_time}}</small></td><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{{r.service_type}}</td><td>{{r.amount|money}}</td><td>{{r.termid}}</td><td>{{r.entityid}}</td>
+<td>{% if r.merchant_id %}<a href="{{url_for('merchant',mid=r.merchant_id)}}">{{r.name_ar or r.name_en}}</a>{% else %}<span class="badge wait">غير مربوط</span><br><small class="mut">{{r.acceptor_name}}</small>{% endif %}</td>
+<td>{{r.national_id or ''}}</td><td>{{r.phone or ''}}</td><td>{{r.governorate or r.address1 or ''}}</td><td>{{r.activity or ''}}</td><td>{{r.refnum}}</td><td>{{r.mask_pan}}</td></tr>
+{% else %}<tr><td colspan="13" class="mut">لا توجد نتائج</td></tr>{% endfor %}</table>{% include "pager.html" %}</div>{% endblock %}

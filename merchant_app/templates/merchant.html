@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% block title %}{{m.name_ar or m.name_en}}{% endblock %}{% block body %}
+<h2>{{m.name_ar or m.name_en}} <small class="mut">{{m.name_en if m.name_ar}}</small></h2>
+<div class="card"><h3>حالة الطلب:
+{% if m.rejected %}<span class="badge rej">تم رفض الطلب</span>{% elif keys %}<span class="badge ok">تم الرد</span>{% else %}<span class="badge wait">بانتظار الرد</span>{% endif %}</h3>
+{% if m.rejected %}<p>سبب الرفض: {{m.reject_reason or '—'}} <span class="mut">({{m.rejected_at}})</span></p>
+{% if can_add %}<form method="post" action="{{url_for('unreject_merchant',mid=m.id)}}"><button class="btn g">إلغاء الرفض</button></form>{% endif %}
+{% elif not keys and can_add %}<form method="post" action="{{url_for('reject_merchant',mid=m.id)}}" class="f" onsubmit="return confirm('تغيير الحالة إلى: تم رفض الطلب؟')">
+<label>سبب الرفض (اختياري)<input name="reason" size="40"></label><button class="btn r">تم رفض الطلب</button></form>{% endif %}
+{% if can_add %}<details {{'open' if not keys and not m.rejected}} style="margin-top:8px"><summary><b>➕ إضافة / تعديل رد للتاجر (إدخال يدوي)</b></summary>
+<form method="post" action="{{url_for('add_response',mid=m.id)}}" class="f" style="margin-top:10px">
+<label>TID CASH (يبدأ بـ H)<input name="tid_cash" placeholder="HH001346"></label><label>MID CASH<input name="mid_cash"></label>
+<label>TID SALE (يبدأ بـ SM)<input name="tid_sale" placeholder="SM001212"></label><label>MID SALE<input name="mid_sale"></label>
+<label>ملاحظات<input name="notes"></label><button>حفظ الرد</button></form>
+<p class="mut">يمكن إدخال CICO فقط أو PSP فقط أو الاثنين. يُربط التاجر بعملياته مباشرة بعد الحفظ، وإضافة رد تلغي حالة الرفض.</p></details>{% endif %}</div>
+<div class="two"><div class="card"><h3>بيانات العميل</h3><dl>
+{% for l,v in [('المحافظة',m.governorate),('اسم المسئول',m.manager),('الرقم القومي',m.national_id),('الهاتف',m.phone),('البريد',m.email),('نوع النشاط',m.activity),('الخدمة',m.service),('العنوان',m.address),
+('نوع الماكينة',m.machine_type),('مسلسل الماكينة',m.machine_serial),('كود الماكينة',m.machine_code),('كود الاستبدال/المخبز/المحطة',m.replacement_code),('كود ضامن',m.guarantor_code),
+('السجل التجاري',m.commercial_reg),('البطاقة الضريبية',m.tax_card),('الرخصة',m.license),('البنك',m.bank),('IBAN',m.iban),('تاريخ التعاقد',m.contract_date),
+('MCC',m.mcc),('النسبة',m.rate),('Merchant ID قبول بطاقات (من الطلب)',m.mid_card),('الموقف',m.contract_status),('ملاحظات',m.notes)] %}{% if v %}<dt>{{l}}</dt><dd>{{v}}</dd>{% endif %}{% endfor %}
+</dl></div>
+<div><div class="card"><h3>مفاتيح الرد</h3><table><tr><th>النوع</th><th>TID</th><th>MID</th><th></th></tr>
+{% for k in keys %}<tr><td><span class="badge {{k.key_type}}">{{k.key_type}}</span></td><td>{{k.tid or ''}}</td><td>{{k.mid or ''}}</td><td>{% if can_delete %}<form method="post" action="{{url_for('delete_key',kid=k.id)}}" onsubmit="return confirm('حذف المفتاح؟')"><button class="btn r" style="padding:1px 7px">حذف</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="mut">لم يتم الرد بعد</td></tr>{% endfor %}</table>
+<p class="mut">طلب: {{'✔' if m.has_request else '—'}} · رد: {{'✔' if m.has_response else '—'}}</p></div>
+<div class="card"><h3>ملخص العمليات{% if d1 or d2 %} <small class="mut">({{d1}} → {{d2}})</small>{% endif %}</h3><table><tr><th>النوع</th><th>الخدمة</th><th>العدد</th><th>المبلغ</th><th>من</th><th>إلى</th></tr>
+{% for r in stats %}<tr><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{{r.service_type}}</td><td>{{r.c|num}}</td><td>{{r.s|money}}</td><td>{{r.d1}}</td><td>{{r.d2}}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">لا توجد عمليات</td></tr>{% endfor %}</table>
+{% if stats %}<p><a href="{{url_for('transactions',merchant_id=m.id)}}">كل العمليات ←</a></p>{% endif %}</div></div></div>
+{% if txs %}<div class="card tw"><h3>آخر العمليات</h3><table><tr><th>التاريخ</th><th>الوقت</th><th>النوع</th><th>الخدمة</th><th>المبلغ</th><th>RefNum</th><th>TID</th><th>الكارت</th></tr>
+{% for t in txs %}<tr><td>{{t.local_date}}</td><td>{{t.local_time}}</td><td><span class="badge {{t.op_type}}">{{t.op_type}}</span></td><td>{{t.service_type}}</td><td>{{t.amount|money}}</td><td>{{t.refnum}}</td><td>{{t.termid}}</td><td>{{t.mask_pan}}</td></tr>{% endfor %}</table></div>{% endif %}
+<details class="card"><summary>البيانات الأصلية من ملف الطلب / الرد</summary><div class="two">
+<div><h3>الطلب</h3><dl>{% for k,v in jr.items() %}<dt>{{k}}</dt><dd>{{v}}</dd>{% else %}<dd class="mut">—</dd>{% endfor %}</dl></div>
+<div><h3>الرد</h3><dl>{% for k,v in jp.items() %}<dt>{{k}}</dt><dd>{{v}}</dd>{% else %}<dd class="mut">—</dd>{% endfor %}</dl></div></div></details>
+{% endblock %}

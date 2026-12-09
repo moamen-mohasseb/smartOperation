@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}سجل الملفات{% endblock %}{% block body %}
+<h2>سجل الملفات المرفوعة</h2><div class="card tw"><table><tr><th>#</th><th>النوع</th><th>الملف</th><th>التاريخ</th><th>الصفوف</th><th>جديد</th><th>محدّث</th><th>متجاهل</th><th>تفاصيل</th><th></th></tr>
+{% for b in rows %}<tr><td>{{b.id}}</td><td><span class="badge {{ {'request':'CICO','response':'ok','transactions':'PSP'}[b.kind] }}">{{b.kind|kind_ar}}</span></td><td>{{b.filename}}</td><td>{{b.uploaded_at}}</td>
+<td>{{b.rows_total}}</td><td>{{b.rows_new}}</td><td>{{b.rows_updated}}</td><td>{{b.rows_skipped}}</td><td>{{b.details or ''}}</td>
+<td>{% if b.kind=='transactions' %}<a href="{{url_for('transactions',batch_id=b.id)}}">عرض</a>
+{% if can_delete %}<form method="post" action="{{url_for('delete_batch',bid=b.id)}}" style="display:inline" onsubmit="return confirm('حذف الملف وكل عملياته؟')"><button class="btn r" style="padding:2px 8px">حذف</button></form>{% endif %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="10" class="mut">لا توجد ملفات</td></tr>{% endfor %}</table></div>{% endblock %}

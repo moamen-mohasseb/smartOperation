@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{% endblock %} | نظام التجار</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#1f2937;--mut:#6b7280;--pri:#1d4ed8;--line:#e5e7eb;--ok:#047857;--warn:#b45309;--err:#b91c1c;--cico:#7c3aed;--psp:#0369a1}
+*{box-sizing:border-box}body{margin:0;font-family:Tahoma,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;min-height:100vh;font-size:14px}
+aside{width:210px;background:#111827;color:#e5e7eb;padding:18px 0;position:sticky;top:0;height:100vh;flex-shrink:0}
+aside h1{font-size:16px;margin:0 18px 18px;color:#fff}aside a{display:block;padding:10px 18px;color:#d1d5db;text-decoration:none}
+aside a:hover,aside a.on{background:#1f2937;color:#fff}
+main{flex:1;padding:22px;min-width:0}h2{margin:0 0 14px;font-size:20px}h3{margin:0 0 10px;font-size:15px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.kpi b{display:block;font-size:24px;margin:4px 0}
+.kpi small{color:var(--mut)}.kpi.a{border-top:3px solid var(--pri)}.kpi.b{border-top:3px solid var(--ok)}.kpi.c{border-top:3px solid var(--warn)}.kpi.d{border-top:3px solid var(--cico)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+th{background:#f9fafb;white-space:nowrap}.tw{overflow-x:auto}
+tr:hover td{background:#fafcff}a{color:var(--pri)}
+.badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;color:#fff;margin:1px}
+.rej{background:var(--err)}.CICO{background:var(--cico)}.PSP{background:var(--psp)}.OTHER{background:#6b7280}.ok{background:var(--ok)}.wait{background:var(--warn)}.no{background:#6b7280}
+form.f{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
+form.f label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input,select,button,.btn{font:inherit;padding:7px 10px;border:1px solid #d1d5db;border-radius:7px;background:#fff}
+button,.btn{background:var(--pri);color:#fff;border-color:var(--pri);cursor:pointer;text-decoration:none;display:inline-block}
+.btn.g{background:#fff;color:var(--ink);border-color:#d1d5db}.btn.r{background:var(--err);border-color:var(--err)}
+.flash{padding:10px 14px;border-radius:8px;margin-bottom:12px}.flash.ok{background:#d1fae5;color:#065f46}.flash.err{background:#fee2e2;color:#991b1b}
+.bar{height:9px;background:var(--pri);border-radius:4px;min-width:2px}.mut{color:var(--mut)}
+.pager{display:flex;gap:6px;margin-top:12px;align-items:center}
+dl{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;margin:0}dt{color:var(--mut)}dd{margin:0;word-break:break-word}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.two{grid-template-columns:1fr}aside{display:none}}
+.drop{border:2px dashed #9ca3af;border-radius:12px;padding:30px;text-align:center;background:#fafafa}
+.toolbar{display:flex;gap:8px;justify-content:flex-start;margin-bottom:12px}.printonly{display:none}
+@media print{aside,.noprint,form.f,.pager,.flash,button,.btn,.toolbar,details summary{display:none!important}
+body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{border:1px solid #ccc;break-inside:avoid}.printonly{display:block;margin-bottom:10px;border-bottom:2px solid #000;padding-bottom:6px}
+.tw{overflow:visible}table{font-size:11px}a{color:#000;text-decoration:none}.grid{grid-template-columns:repeat(4,1fr)}}
+</style></head><body>
+<aside><h1>نظام التجار<br><small style="font-weight:normal;color:#9ca3af">CICO &amp; PSP</small></h1>
+<form action="{{ url_for('set_filters') }}" style="padding:0 14px 12px"><input type="hidden" name="next" value="{{ request.full_path.split('?')[0] }}">
+<label style="font-size:12px;color:#9ca3af">📍 المحافظة (لكل الصفحات)</label>
+<select name="gov" onchange="this.form.submit()" style="width:100%;margin:4px 0 8px"><option value="">كل المحافظات</option>
+{% for g in gov_options %}<option value="{{g}}" {{'selected' if g==gov_current}}>{{g}}</option>{% endfor %}</select>
+<label style="font-size:12px;color:#9ca3af">📅 شهر العرض (لكل الصفحات)</label>
+<select name="month" onchange="this.form.submit()" style="width:100%;margin-top:4px"><option value="">كل الشهور</option>
+{% for m in month_options %}<option value="{{m}}" {{'selected' if m==month_current}}>{{m}}</option>{% endfor %}</select></form>
+<a href="{{ url_for('dashboard') }}" class="{{ 'on' if request.endpoint=='dashboard' }}">📊 لوحة المتابعة</a>
+{% if can_add %}<a href="{{ url_for('upload') }}" class="{{ 'on' if request.endpoint=='upload' }}">⬆️ رفع الملفات</a>{% endif %}
+<div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">الطلبات والردود</div>
+<a href="{{ url_for('merchants') }}" class="{{ 'on' if request.endpoint in ('merchants','merchant') }}">🏪 التجار / الطلبات</a>
+<div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">العمليات</div>
+<a href="{{ url_for('transactions') }}" class="{{ 'on' if request.endpoint=='transactions' }}">🔎 الاستعلام عن العمليات</a>
+<div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">النظام</div>
+<a href="{{ url_for('batches') }}" class="{{ 'on' if request.endpoint=='batches' }}">🗂️ سجل الملفات</a>
+<div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">SMART</div>
+{% if smart_nav %}<a href="/">⌂ SMART الرئيسية</a>{% for s in smart_nav %}{% if s.key!='merchants' %}<a href="{{s.url}}">{{s.label}}</a>{% endif %}{% endfor %}{% endif %}
+<a href="/change-password">تغيير كلمة السر</a>
+<form method="post" action="/logout" style="padding:6px 14px"><button type="submit" style="width:100%">خروج ({{ smart_account }})</button></form></aside>
+<main>{% with msgs=get_flashed_messages(with_categories=true) %}{% for c,m in msgs %}<div class="flash {{c}}">{{m}}</div>{% endfor %}{% endwith %}
+{% if gov_current or month_current %}<div class="flash" style="background:#dbeafe;color:#1e3a8a">🔎 العرض مقيّد:
+{% if gov_current %}محافظة <b>{{gov_current}}</b>{% endif %}{% if gov_current and month_current %} · {% endif %}{% if month_current %}شهر <b>{{month_current}}</b>{% endif %}
+— <a href="{{ url_for('set_filters', next=request.full_path.split('?')[0]) }}">عرض الكل</a></div>{% endif %}
+<div class="toolbar noprint"><button type="button" onclick="window.print()">🖨 طباعة</button>
+{% if request.endpoint in ('dashboard','merchants','merchant','transactions') %}<a class="btn g" href="{{ request.script_root }}{{ request.path }}?{{ request.query_string.decode() }}{{ '&' if request.query_string }}export=1">⬇ تصدير Excel</a>{% endif %}</div>
+<div class="printonly"><b>نظام التجار CICO &amp; PSP</b> — {% block ptitle %}{% endblock %}
+{% if gov_current %} · محافظة: {{gov_current}}{% endif %}{% if month_current %} · شهر: {{month_current}}{% endif %}
+· <span id="pd"></span></div><script>document.getElementById('pd').textContent=new Date().toLocaleString('ar-EG')</script>
+{% block body %}{% endblock %}</main></body></html>
