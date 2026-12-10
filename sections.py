@@ -56,6 +56,9 @@ def endpoint_section(ep):
  if ep.startswith('allowances.'):return 'allowances'
  if ep.startswith('reserve.'):return 'reserve'
  if ep in ('staff_requests.manager','staff_requests.decide'):return 'requests'
+ if ep=='mobile.treasury':return 'cash'
+ if ep=='mobile.mills':return 'mills'
+ if ep=='mobile.ops':return 'merchants'
  if ep in EVAL_ENDPOINTS:return 'evaluation'
  return None
 
@@ -82,7 +85,7 @@ STAFF_KEYS=tuple(k for k,_ in STAFF_GROUP[1])
 STAFF_ENDPOINTS={'allowances.home':'staff_custody','allowances.select':'staff_custody','allowances.detail':'staff_custody',
  'allowances.export':'staff_custody','allowances.add_expense':'staff_custody',
  'staff_requests.my_requests':'staff_requests','staff_requests.request_advance':'staff_requests','staff_requests.request_review':'staff_requests',
- 'staff_requests.home':'staff_treasury'}
+ 'staff_requests.home':'staff_treasury','mobile.mills':'staff_mills'}
 
 # ---- extra manager-style sections that may be switched on for the shared staff account ----
 # (allowances / requests / mills are not offered: the staff account already has its own employee-mode

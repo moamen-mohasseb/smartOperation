@@ -49,6 +49,8 @@ app.register_blueprint(advance_bp);advance_setup(DB,page)
 app.register_blueprint(reserve_bp);reserve_setup(DB,page)
 from settlements import bp as settlements_bp, setup as settlements_setup
 app.register_blueprint(settlements_bp);settlements_setup(DB,page)
+import mobile as mobile_app, settlements as settlements_module
+app.register_blueprint(mobile_app.bp)
 from staff_requests import bp as staff_requests_bp, setup as staff_requests_setup
 app.register_blueprint(staff_requests_bp);staff_requests_setup(DB,page)
 
@@ -111,6 +113,15 @@ def pack_perms(form):
  if 'mills_view' not in on:stored.append('no_mills')
  return stored,''
 
+def current_perms():
+ role=session.get('role')
+ if role=='manager':return set(PERM_KEYS)
+ if role in ('mills_manager','staff') and session.get('account'):
+  with auth_db() as c:return get_perms(c,session['account'],role)
+ return set()
+
+mobile_app.setup(mills,settlements_module,DB,current_perms)
+
 @app.context_processor
 def nav_context():
  role=session.get('role');perms=set()
@@ -128,7 +139,7 @@ def nav_context():
 
 @app.before_request
 def auth_guard():
- if request.endpoint in ('login','first_setup','logout','logo_file','static'):return
+ if request.endpoint in ('login','first_setup','logout','logo_file','static','mobile.manifest'):return
  if not has_users():return redirect(url_for('first_setup'))
  if not session.get('role'):return redirect(url_for('login'))
  if session.get('account'):
@@ -140,7 +151,7 @@ def auth_guard():
   with auth_db() as c:perms,disabled=raw_perms(c,session.get('account'))
   if disabled:session.clear();return redirect(url_for('login'))
   ep=request.endpoint
-  if ep=='change_password':return
+  if ep in ('change_password','mobile.home'):return
   if ep=='main_sections':
    secs=visible_sections(perms)
    return redirect(secs[0]['url']) if len(secs)==1 else None
@@ -150,7 +161,7 @@ def auth_guard():
   with auth_db() as c:sp,disabled=raw_staff(c,session.get('account'))
   if disabled:session.clear();return redirect(url_for('login'))
   ep=request.endpoint
-  if ep=='change_password':return
+  if ep in ('change_password','mobile.home'):return
   if ep in ('main_sections','dashboard'):return redirect(staff_home(sp))
   need=STAFF_ENDPOINTS.get(ep)
   if need:
@@ -207,6 +218,9 @@ def login():
     with auth_db() as c:disabled=(raw_perms(c,username)[1] if account['role']=='mills_manager' else raw_staff(c,username)[1])
     if disabled:return page('تسجيل الدخول','''<div class="card"><div class="alert">هذا الحساب موقوف. تواصل مع المدير.</div><a class="btn" href="{{url_for('login')}}">رجوع</a></div>''')
    session.clear();session.permanent=True;session['role']=account['role'];session['account']=username;session['pw_version']=hashlib.sha256(account['password_hash'].encode()).hexdigest()
+   if 'Mobi' in request.headers.get('User-Agent',''):   # phones open the mobile mini version first
+    with auth_db() as c:mp=get_perms(c,username,account['role'])
+    if mobile_app.tabs_for(account['role'],mp):return redirect(url_for('mobile.home'))
    if account['role']=='staff':
     with auth_db() as c:sp,_=raw_staff(c,username)
     return redirect(url_for('allowances.select') if 'staff_custody' in sp else url_for('main_sections'))
