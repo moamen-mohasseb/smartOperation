@@ -9,7 +9,7 @@
 * Original treasury entries are never modified.  Only two small tables are used:
   custody_settlements (markers + saved balances) and cash_period_base (where the statement starts).
 """
-import io,secrets,sqlite3
+import io,secrets,sqlite3,json
 from datetime import date,timedelta
 from flask import Blueprint,request,session,redirect,url_for,flash,abort,send_file,render_template_string
 from acl import manager_like
@@ -112,11 +112,25 @@ def employee_balances(c,end):
  for r in out:r['remaining']=r['handed']-r['spent']-r['returned']
  return out
 
+def grouped_spending(spending):
+ """Merge split parts of the same expense even when charged to different advances."""
+ groups={}
+ for item in spending:
+  x=dict(item)
+  key=(x.get('employee_id'),x.get('spend_date'),x.get('payee'),x.get('category'),
+       x.get('description'),x.get('invoice'),x.get('status'),x.get('note'))
+  row=groups.get(key)
+  if row is None:
+   row=x.copy();row['ids']=[x['id']];groups[key]=row
+  else:
+   row['amount_cents']+=x['amount_cents'];row['ids'].append(x['id'])
+ return sorted(groups.values(),key=lambda r:(r['spend_date'],r['id']))
+
 def staff_report(c,start,end):
  w,a=rng('a.paid_date',start,end)
  advances=c.execute('SELECT a.*,e.name employee FROM staff_advances a JOIN employees e ON e.id=a.employee_id WHERE '+w+' ORDER BY a.paid_date,a.id',a).fetchall()
  w,a=rng('s.spend_date',start,end)
- spending=c.execute('SELECT s.*,e.name employee FROM staff_spending s JOIN staff_advances a ON a.id=s.advance_id JOIN employees e ON e.id=a.employee_id WHERE '+w+' ORDER BY s.spend_date,s.id',a).fetchall()
+ spending=c.execute('SELECT s.*,a.employee_id,e.name employee FROM staff_spending s JOIN staff_advances a ON a.id=s.advance_id JOIN employees e ON e.id=a.employee_id WHERE '+w+' ORDER BY s.spend_date,s.id',a).fetchall()
  w,a=rng('r.return_date',start,end)
  returns=c.execute('SELECT r.*,e.name employee FROM advance_returns r JOIN staff_advances a ON a.id=r.advance_id JOIN employees e ON e.id=a.employee_id WHERE '+w+' ORDER BY r.return_date,r.id',a).fetchall()
  t={'handed':sum(x['amount_cents'] for x in advances),'returned':sum(x['amount_cents'] for x in returns)}
@@ -308,10 +322,10 @@ def render_period(p,export_url):
  <div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(p.opening)}}</b></div><div class="stat"><span>إجمالي الوارد</span><b>{{money(p.cash_in)}}</b></div><div class="stat"><span>إجمالي المنصرف</span><b>{{money(p.cash_out)}}</b></div><div class="stat"><span>رصيد آخر المدة</span><b class="{{'negative' if p.closing<0 else ''}}">{{money(p.closing)}}</b></div></div>
  <div class="card"><p>المنصرف = مصروفات المدير <b>{{money(p.manager_out)}}</b> + عهد مسلّمة للموظفين <b>{{money(p.custody_out)}}</b>. ما أنفقه الموظفون فعليًا من العهد يظهر أدناه منفصلًا ولا يُحتسب مرة ثانية في المنصرف.</p></div>
  <div class="card"><h2>حركات الفترة ({{rows|length}})</h2><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>رقم الإذن</th><th>البيان</th><th>البند</th><th>المستلم</th><th>الجهة</th><th>وارد</th><th>منصرف</th><th>الرصيد</th><th class="noprint"></th></tr></thead><tbody><tr><td colspan="8">رصيد أول المدة</td><td>{{money(p.opening)}}</td><td class="noprint"></td></tr>{% for e,b in rows %}<tr><td>{{e.entry_date}}</td><td>{{e.voucher}}</td><td>{{e.description}}</td><td>{{e.category}}</td><td>{{e.payee or '—'}}</td><td>{{'موظف (عهدة)' if (e.id in linked or e.category=='عهدة') else ('—' if not e.cash_out else 'المدير')}}</td><td>{{money(e.cash_in) if e.cash_in else '—'}}</td><td>{{money(e.cash_out) if e.cash_out else '—'}}</td><td class="{{'negative' if b<0 else ''}}">{{money(b)}}</td><td class="noprint"><a href="{{url_for('cash.detail_page',entry_id=e.id)}}">تفاصيل</a>{% if 'cash_edit' in user_perms %} · <a href="{{url_for('cash.edit_page',entry_id=e.id)}}">تعديل</a>{% endif %}</td></tr>{% else %}<tr><td colspan="10">لا توجد حركات في هذه الفترة.</td></tr>{% endfor %}</tbody></table></div></div>
- <div class="card"><h2>مصروفات الموظفين الفعلية (منفصلة عن مصروفات المدير)</h2><div class="grid"><div class="stat"><span>معتمد</span><b>{{egp(s.totals.approved)}}</b></div><div class="stat"><span>معلق</span><b>{{egp(s.totals.pending)}}</b></div><div class="stat"><span>مرفوض</span><b>{{egp(s.totals.rejected)}}</b></div><div class="stat"><span>مرتجع</span><b>{{egp(s.totals.returned)}}</b></div></div><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>المستفيد</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>{% for x in s.spending %}<tr><td>{{x.spend_date}}</td><td>{{x.employee}}</td><td>{{x.payee}}</td><td>{{x.category}}</td><td>{{x.description}}</td><td>{{egp(x.amount_cents)}}</td><td>{{status[x.status]}}</td></tr>{% else %}<tr><td colspan="7">لا توجد.</td></tr>{% endfor %}</tbody></table></div></div>
+ <div class="card"><h2>مصروفات الموظفين الفعلية (منفصلة عن مصروفات المدير)</h2><div class="grid"><div class="stat"><span>معتمد</span><b>{{egp(s.totals.approved)}}</b></div><div class="stat"><span>معلق</span><b>{{egp(s.totals.pending)}}</b></div><div class="stat"><span>مرفوض</span><b>{{egp(s.totals.rejected)}}</b></div><div class="stat"><span>مرتجع</span><b>{{egp(s.totals.returned)}}</b></div></div><p class="muted">الأجزاء المسجلة على أكثر من عهدة للعملية نفسها تظهر مجمعة في صف واحد.</p><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>المستفيد</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>الحالة</th>{% if is_manager %}<th class="noprint">تعديل التاريخ</th>{% endif %}</tr></thead><tbody>{% for x in grouped_spending %}<tr><td>{{x.spend_date}}</td><td>{{x.employee}}</td><td>{{x.payee}}</td><td>{{x.category}}</td><td>{{x.description}}</td><td>{{egp(x.amount_cents)}}</td><td>{{status[x.status]}}</td>{% if is_manager %}<td class="noprint"><details><summary class="btn secondary">تحديث التاريخ</summary><form method="post" action="{{url_for('settlements.update_spending_date',spend_id=x.id)}}"><input type="hidden" name="csrf" value="{{token}}"><input type="hidden" name="spend_ids" value="{{x.ids|join(',')}}"><input type="hidden" name="return_sid" value="{{p.id if p.closed else ''}}"><input type="date" name="spend_date" value="{{x.spend_date}}" required><button class="btn">حفظ التاريخ</button></form></details></td>{% endif %}</tr>{% else %}<tr><td colspan="{{8 if is_manager else 7}}">لا توجد.</td></tr>{% endfor %}</tbody></table></div></div>
  <div class="card"><h2>رصيد العهدة لكل موظف حتى نهاية الفترة</h2><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>المسلّم</th><th>المصروف</th><th>المرتجع</th><th>المتبقي</th></tr></thead><tbody>{% for b in s.balances %}<tr><td>{{b.name}}</td><td>{{egp(b.handed)}}</td><td>{{egp(b.spent)}}</td><td>{{egp(b.returned)}}</td><td><b>{{egp(b.remaining)}}</b></td></tr>{% else %}<tr><td colspan="5">لا توجد عهد.</td></tr>{% endfor %}</tbody></table></div></div>
  {% if not p.closed and 'cash_edit' in user_perms %}<div class="card noprint"><h2>تسوية العهدة</h2>{{settle_html|safe}}</div>{% endif %}''',
-  p=p,heading=title,rows=rows,s=p['staff'],export_url=export_url,today=date.today(),money=fmoney,egp=egp,status=STATUS,token=token(),
+  p=p,heading=title,rows=rows,s=p['staff'],grouped_spending=grouped_spending(p['staff']['spending']),is_manager=session.get('role')=='manager',export_url=export_url,today=date.today(),money=fmoney,egp=egp,status=STATUS,token=token(),
   linked=linked_ids(),settle_html=settle_form_html(p,date.today()) if not p['closed'] else '')
 
 def chain_period(sid):
@@ -340,11 +354,42 @@ def xlsx_response(name,p):
  for e in p['entries']:
   bal=round(bal+e['cash_in']-e['cash_out'],2);w.append([e['entry_date'],e['voucher'],e['description'],e['category'],e['payee'],e['cash_in'],e['cash_out'],bal])
  w=wb.create_sheet('مصروفات الموظفين');w.sheet_view.rightToLeft=True;w.append(['التاريخ','الموظف','المستفيد','البند','البيان','المبلغ','الحالة'])
- for x in s['spending']:w.append([x['spend_date'],x['employee'],x['payee'],x['category'],x['description'],x['amount_cents']/100,STATUS[x['status']]])
+ for x in grouped_spending(s['spending']):w.append([x['spend_date'],x['employee'],x['payee'],x['category'],x['description'],x['amount_cents']/100,STATUS[x['status']]])
  w=wb.create_sheet('أرصدة الموظفين');w.sheet_view.rightToLeft=True;w.append(['الموظف','المسلّم','المصروف','المرتجع','المتبقي'])
  for b in s['balances']:w.append([b['name'],b['handed']/100,b['spent']/100,b['returned']/100,b['remaining']/100])
  out=io.BytesIO();wb.save(out);out.seek(0)
  return send_file(out,as_attachment=True,download_name=name,mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+@bp.route('/spending/<int:spend_id>/date',methods=['POST'])
+def update_spending_date(spend_id):
+ # Date correction is a manager-only operation; mills-manager and staff accounts are denied.
+ if session.get('role')!='manager':abort(403)
+ check_token()
+ new_day=iso(request.form.get('spend_date'))
+ if not new_day:abort(400)
+ try:
+  ids=sorted({int(v) for v in request.form.get('spend_ids','').split(',') if v.strip()})
+ except ValueError:abort(400)
+ if not ids or spend_id not in ids or len(ids)>50:abort(400)
+ with db() as c:
+  marks=','.join('?' for _ in ids)
+  rows=c.execute(f"SELECT s.*,a.employee_id FROM staff_spending s JOIN staff_advances a ON a.id=s.advance_id WHERE s.id IN ({marks}) ORDER BY s.id",ids).fetchall()
+  if len(rows)!=len(ids):abort(404)
+  # The submitted IDs must all be split parts of one and the same original operation.
+  keys={(r['employee_id'],r['spend_date'],r['payee'],r['category'],r['description'],r['invoice'],r['status'],r['note']) for r in rows}
+  if len(keys)!=1:abort(400)
+  old_day=rows[0]['spend_date']
+  c.execute('BEGIN IMMEDIATE')
+  c.execute(f"UPDATE staff_spending SET spend_date=? WHERE id IN ({marks})",[new_day]+ids)
+  if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cash_audit'").fetchone():
+   c.execute('INSERT INTO cash_audit(action,record_id,old_value,new_value) VALUES(?,?,?,?)',
+    ('staff_spending_date',spend_id,json.dumps({'spend_ids':ids,'spend_date':old_day},ensure_ascii=False),json.dumps({'spend_ids':ids,'spend_date':new_day,'updated_by':session.get('account','manager')},ensure_ascii=False)))
+  c.commit()
+ flash('تم تحديث تاريخ العملية المجمعة بنجاح.')
+ try:
+  sid=int(request.form.get('return_sid',''))
+ except ValueError:sid=0
+ return redirect(url_for('settlements.detail',sid=sid) if sid>0 else url_for('settlements.current'))
 
 @bp.route('/<int:sid>.xlsx')
 def export(sid):
