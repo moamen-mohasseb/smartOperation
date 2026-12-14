@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}{{m.name_ar or m.name_en}}{% endblock %}{% block body %}
-<h2>{{m.name_ar or m.name_en}} <small class="mut">{{m.name_en if m.name_ar}}</small></h2>
+<h2>{{m.name_ar or m.name_en}} <small class="mut">{{m.name_en if m.name_ar}}</small> {% if can_edit %}<a class="btn" style="font-size:13px;padding:4px 10px" href="{{url_for('edit_merchant',mid=m.id)}}">✏️ تعديل البيانات</a>{% endif %}</h2>
 <div class="card"><h3>حالة الطلب:
 {% if m.rejected %}<span class="badge rej">تم رفض الطلب</span>{% elif keys %}<span class="badge ok">تم الرد</span>{% else %}<span class="badge wait">بانتظار الرد</span>{% endif %}</h3>
 {% if m.rejected %}<p>سبب الرفض: {{m.reject_reason or '—'}} <span class="mut">({{m.rejected_at}})</span></p>

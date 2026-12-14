@@ -360,6 +360,24 @@ def cards_analytics(c, start, end, region):
    FROM daily_cards""",arg+[start,end]).fetchone()
  return rows, dict(monthly)
 
+def month_comparison(c,region,start,end,n=6):
+ """Sales / operations / distinct cards for the SAME day range (1..D) of this month and the previous months."""
+ y,m=int(start[:4]),int(start[5:7]);dday=int(end[8:10])
+ rf='' if region=='الكل' else ' AND m.region=?';ra=[] if region=='الكل' else [region]
+ def q(a,b):
+  return dict(c.execute("SELECT COUNT(*) n,COALESCE(SUM(t.amount_cents),0) cents,COUNT(DISTINCT CASE WHEN t.masked_pan<>'' THEN t.masked_pan END) cards,COUNT(DISTINCT t.terminal_id) mills FROM mill_transactions t JOIN mills_profile m ON m.terminal_id=t.terminal_id WHERE t.transaction_status='Success' AND t.transaction_day BETWEEN ? AND ?"+rf,[a,b]+ra).fetchone())
+ rows=[]
+ for k in range(n):
+  yy,mm=y,m-k
+  while mm<=0:mm+=12;yy-=1
+  last=calendar.monthrange(yy,mm)[1];a=f'{yy}-{mm:02d}-01';b=f'{yy}-{mm:02d}-{min(dday,last):02d}'
+  row=q(a,b);row.update(month=f'{yy}-{mm:02d}',start=a,end=b)
+  row['full']=None if k==0 else (row if min(dday,last)>=last else q(a,f'{yy}-{mm:02d}-{last:02d}'))
+  rows.append(row)
+ cur=rows[0]['cents']
+ for r in rows:r['pct']=None if r is rows[0] or not r['cents'] else round(100.0*(cur-r['cents'])/r['cents'],1)
+ return rows
+
 def province_ranking(c,start,end):
  """National successful transaction totals, one row for each registered region."""
  return [dict(r) for r in c.execute("""
@@ -405,7 +423,8 @@ def dashboard():
   mill_summary={'operations':sum(x['operations'] for x in mill_detail),'sales_cents':sum(x['sales_cents'] for x in mill_detail)}
   card_daily, card_summary=cards_analytics(c,start,end,region)
   province_rank=[] if is_luxor_staff() else province_ranking(c,start,end)
- return render_template('dashboard.html',totals=totals,today=today,monthly=monthly,last=last,alerts=alerts,top=top,daily=daily,status=status,hours=hours,mills=mills,window=window,mill_detail=mill_detail,mill_summary=mill_summary,card_daily=card_daily,card_summary=card_summary,province_rank=province_rank)
+  month_cmp=month_comparison(c,region,start,end)
+ return render_template('dashboard.html',month_cmp=month_cmp,dday=int(end[8:10]),totals=totals,today=today,monthly=monthly,last=last,alerts=alerts,top=top,daily=daily,status=status,hours=hours,mills=mills,window=window,mill_detail=mill_detail,mill_summary=mill_summary,card_daily=card_daily,card_summary=card_summary,province_rank=province_rank)
 
 @app.route('/export/cards-daily.xlsx')
 def export_cards_daily():
@@ -846,6 +865,54 @@ def delete_upload_history(batch_id):
   c.execute('DELETE FROM upload_batches WHERE id=?',(batch_id,))
  flash('تم حذف سجل الاستيراد دون حذف حركات المطاحن','ok')
  return redirect(url_for('uploads'))
+
+CODE_FIELDS=(('terminal_id','رقم الجهاز / كود المطحن'),('refnum','رقم المرجع (RRN)'),('transaction_key','مفتاح العملية'),('masked_pan','رقم البطاقة المقنّع'))
+
+def cleanup_filter(form):
+ field=form.get('field','terminal_id');mode=form.get('mode','exact');code=clean(form.get('code'))
+ if field not in dict(CODE_FIELDS):return None,'حقل غير صالح.'
+ if mode not in ('exact','prefix'):return None,'طريقة المطابقة غير صالحة.'
+ if not code or len(code)>60:return None,'اكتب الكود (حتى 60 حرفًا).'
+ if field=='terminal_id':code=code.upper()
+ if mode=='prefix' and len(code)<2:return None,'البادئة قصيرة؛ اكتب حرفين على الأقل لتجنب حذف واسع.'
+ d1=(form.get('date_from') or '').strip();d2=(form.get('date_to') or '').strip()
+ for d in (d1,d2):
+  if d and not re.fullmatch(r'\d{4}-\d{2}-\d{2}',d):return None,'تاريخ غير صالح.'
+ col='t.'+field
+ if mode=='exact':w=[col+'=?'];a=[code]
+ else:w=[col+'>=?',col+'<?'];a=[code,code[:-1]+chr(ord(code[-1])+1)]
+ if d1:w.append('t.transaction_day>=?');a.append(d1)
+ if d2:w.append('t.transaction_day<=?');a.append(d2)
+ return {'field':field,'mode':mode,'code':code,'date_from':d1,'date_to':d2,'where':' AND '.join(w),'args':a},''
+
+@app.route('/cleanup',methods=['GET','POST'])
+def cleanup():
+ """Delete imported mill transactions by exact code or code prefix (needs mills_delete). Preview first, typed confirmation."""
+ if not can('mills_delete'):return deny()
+ if 'mills_cleanup_csrf' not in session:session['mills_cleanup_csrf']=secrets.token_urlsafe(24)
+ ctx={'fields':CODE_FIELDS,'f':{'field':'terminal_id','mode':'exact','code':'','date_from':'','date_to':''},'result':None,'csrf':session['mills_cleanup_csrf']}
+ if request.method=='POST':
+  if not hmac.compare_digest(str(request.form.get('csrf_token','')),str(session['mills_cleanup_csrf'])):
+   return ('طلب غير صالح. أعد فتح الصفحة وحاول مجددًا.',400)
+  flt,err=cleanup_filter(request.form)
+  if err:flash(err,'error')
+  else:
+   ctx['f']=flt
+   with conn() as c:
+    row=dict(c.execute('SELECT COUNT(*) n,COALESCE(SUM(t.amount_cents),0) cents,COUNT(DISTINCT t.terminal_id) terminals,MIN(t.transaction_day) d1,MAX(t.transaction_day) d2 FROM mill_transactions t WHERE '+flt['where'],flt['args']).fetchone())
+    if request.form.get('action')=='delete':
+     if request.form.get('confirm_text','').strip()!='حذف' or str(row['n'])!=request.form.get('expect_n','') or row['n']==0:
+      flash('لم يُحذف شيء: التأكيد غير صحيح أو تغيّر عدد العمليات منذ المعاينة. أعد المعاينة.','error')
+     else:
+      c.execute('DELETE FROM mill_transactions WHERE id IN (SELECT t.id FROM mill_transactions t WHERE '+flt['where']+')',flt['args'])
+      c.execute('INSERT INTO audit_log(batch_id,source_row,terminal_id,reason) VALUES(?,?,?,?)',('manual-delete',None,flt['code'] if flt['field']=='terminal_id' else '',f"حذف {row['n']} عملية — {flt['field']} {'يبدأ بـ' if flt['mode']=='prefix' else '='} {flt['code']} {flt['date_from']}..{flt['date_to']} — بواسطة {request.environ.get('smart.account','')}"))
+      flash(f"تم حذف {row['n']:,} عملية. سجل الحذف محفوظ في audit_log.",'ok')
+      return redirect(url_for('cleanup'))
+    else:
+     row['sample']=[dict(r) for r in c.execute('SELECT t.terminal_id,t.transaction_day,t.amount_cents,t.transaction_status,t.refnum FROM mill_transactions t WHERE '+flt['where']+' ORDER BY t.transaction_day DESC,t.id DESC LIMIT 10',flt['args'])]
+     row['by_terminal']=[dict(r) for r in c.execute('SELECT t.terminal_id,COUNT(*) n,SUM(t.amount_cents) cents FROM mill_transactions t WHERE '+flt['where']+' GROUP BY t.terminal_id ORDER BY n DESC LIMIT 10',flt['args'])]
+     ctx['result']=row
+ return render_template('cleanup.html',**ctx)
 
 @app.route('/uploads/issues/<batch_id>.xlsx')
 def download_import_issues(batch_id):
