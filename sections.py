@@ -6,9 +6,12 @@ A section's other keys only make sense when its _view key is on.
 """
 SECTIONS=(
  {'key':'cash','label':'الخزينة الرئيسية','title':'الخزينة والمصروفات Petty Cash','url':'/cash/','prefixes':('/cash',),
-  'desc':'كشف فترات التسوية، إدخال الوارد والمنصرف، تفاصيل المشتريات، الأرصدة وتقارير Excel.','button':'فتح قسم الخزينة',
+  'desc':'إدخال الوارد والمنصرف، تفاصيل المشتريات، الأرصدة وتقارير Excel.','button':'فتح قسم الخزينة',
   'actions':(('cash_edit','تعديل: إدخال الحركات والاستيراد وتسوية العهدة وضبط الأرصدة'),),
   'extra':(('cash_edit','تسجيل حركة جديدة','/cash/daily-entry'),)},
+ {'key':'settlements','label':'التسويات','title':'التسويات السابقة والحالية','url':'/cash/settlements/','prefixes':('/cash/settlements',),
+  'desc':'عرض التسويات السابقة والفترة الجارية، والمصروفات والعهد وأرصدة الموظفين.','button':'فتح التسويات',
+  'actions':(('settlements_edit','إدارة التسويات: إنشاء التسوية وضبط بداية الكشف وحذف نقاط التسوية'),),'extra':()},
  {'key':'allowances','label':'عهد الموظفين','title':'عهد الموظفين','url':'/advances/','prefixes':('/advances',),
   'desc':'تسليم عهد للموظفين ومراقبة الصرف والاعتماد والمرتجع.','button':'فتح العهد',
   'actions':(('allowances_edit','تعديل: تسليم العهد واعتماد المصروفات ورفضها وتسجيل المرتجع'),),'extra':()},
@@ -52,7 +55,8 @@ ALWAYS={'change_password','main_sections'}
 
 def endpoint_section(ep):
  if not ep:return None
- if ep.startswith(('cash.','settlements.')):return 'cash'
+ if ep.startswith('settlements.'):return 'settlements'
+ if ep.startswith('cash.'):return 'cash'
  if ep.startswith('allowances.'):return 'allowances'
  if ep.startswith('reserve.'):return 'reserve'
  if ep in ('staff_requests.manager','staff_requests.decide'):return 'requests'
@@ -69,7 +73,7 @@ def authorize(ep,method,perms):
  if method not in ('GET','HEAD') or ep in EDIT_GET:return sec+'_edit' in perms
  return True
 
-EDITABLE={'cash','allowances','requests','reserve','evaluation'}
+EDITABLE={'cash','settlements','allowances','requests','reserve','evaluation'}
 def readonly_section(ep,perms):
  """Section key when the account may open this page but only read it (no *_edit permission)."""
  sec=endpoint_section(ep)
@@ -79,13 +83,15 @@ def readonly_section(ep,perms):
 STAFF_GROUP=('الموظفون (حساب مشترك)',(
  ('staff_custody','عهدتي: إجمالي العهد وإضافة مصروف وتفاصيل العهدة'),
  ('staff_requests','طلب عهدة وطلباتي ومراجعة المصروفات'),
- ('staff_treasury','الخزينة والمصروفات (عرض فقط)'),
+ ('staff_treasury','الخزينة والمصروفات والتسويات (عرض فقط)'),
  ('staff_mills','لوحة تحكم مطاحن الأقصر (قراءة فقط)')))
 STAFF_KEYS=tuple(k for k,_ in STAFF_GROUP[1])
 STAFF_ENDPOINTS={'allowances.home':'staff_custody','allowances.select':'staff_custody','allowances.detail':'staff_custody',
  'allowances.export':'staff_custody','allowances.add_expense':'staff_custody',
  'staff_requests.my_requests':'staff_requests','staff_requests.request_advance':'staff_requests','staff_requests.request_review':'staff_requests',
- 'staff_requests.home':'staff_treasury','mobile.mills':'staff_mills'}
+ 'staff_requests.home':'staff_treasury','mobile.mills':'staff_mills',
+ 'settlements.home':'staff_treasury','settlements.period':'staff_treasury','settlements.detail':'staff_treasury',
+ 'settlements.current':'staff_treasury','settlements.export':'staff_treasury','settlements.current_export':'staff_treasury'}
 
 # ---- extra manager-style sections that may be switched on for the shared staff account ----
 # (allowances / requests / mills are not offered: the staff account already has its own employee-mode

@@ -135,6 +135,8 @@ def nav_context():
  staff_extra={k for k in staff_perms if k in STAFF_EXTRA_KEYS}
  if role=='staff' and request.endpoint not in STAFF_ENDPOINTS:
   ro=readonly_section(request.endpoint,staff_extra)
+ if role=='staff' and request.endpoint and request.endpoint.startswith('settlements.'):
+  ro='settlements'
  return {'staff_sections':visible_sections(staff_extra),'staff_perms':staff_perms,'user_perms':perms,'nav_sections':visible_sections(perms),'ro_notice':'هذا القسم متاح لحسابك للعرض فقط؛ التعديل غير مفعّل لك.' if ro else ''}
 
 @app.before_request
@@ -147,9 +149,12 @@ def auth_guard():
    current=c.execute('SELECT role,password_hash FROM app_users WHERE username=?',(session['account'],)).fetchone()
   if not current or current['role']!=session.get('role') or not hmac.compare_digest(session.get('pw_version',''),hashlib.sha256(current['password_hash'].encode()).hexdigest()):
    session.clear();return redirect(url_for('login'))
+ if session.get('role')=='manager':
+  g.section_perms=set(PERM_KEYS)
  if session.get('role')=='mills_manager':
   with auth_db() as c:perms,disabled=raw_perms(c,session.get('account'))
   if disabled:session.clear();return redirect(url_for('login'))
+  g.section_perms=set(perms)
   ep=request.endpoint
   if ep in ('change_password','mobile.home'):return
   if ep=='main_sections':
@@ -158,6 +163,7 @@ def auth_guard():
   if not authorize(ep,request.method,perms):abort(403)
   return
  if session.get('role')=='staff':
+  g.section_perms=set()
   with auth_db() as c:sp,disabled=raw_staff(c,session.get('account'))
   if disabled:session.clear();return redirect(url_for('login'))
   ep=request.endpoint
@@ -166,6 +172,8 @@ def auth_guard():
   need=STAFF_ENDPOINTS.get(ep)
   if need:
    if need not in sp:abort(403)
+   if ep.startswith('settlements.'):
+    g.staff_settlement_view=True
    return
   if authorize(ep,request.method,{k for k in sp if k in STAFF_EXTRA_KEYS}):
    g.staff_section=True;return   # explicitly granted manager-style section: pages treat this request as manager-like

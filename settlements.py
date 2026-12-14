@@ -11,7 +11,7 @@
 """
 import io,secrets,sqlite3
 from datetime import date,timedelta
-from flask import Blueprint,request,session,redirect,url_for,flash,abort,send_file,render_template_string
+from flask import Blueprint,request,session,redirect,url_for,flash,abort,send_file,render_template_string,g
 from acl import manager_like
 from cash_routes import MONTHS,fmoney
 
@@ -45,6 +45,10 @@ def setup(database,render):
 
 def manager():
  if not manager_like():abort(403)
+
+def viewer():
+ # Employees may read settlement pages through the explicitly granted staff_treasury screen.
+ if not manager_like() and not getattr(g,'staff_settlement_view',False):abort(403)
 def token():
  if 'settle_csrf' not in session:session['settle_csrf']=secrets.token_urlsafe(24)
  return session['settle_csrf']
@@ -219,21 +223,23 @@ def base_form_html(base):
 # ---------- pages ----------
 @bp.route('/')
 def home():
- manager()
+ viewer()
  today=date.today()
  with db() as c:
   chain=build_chain(c);base=base_row(c)
  if not chain:
-  return page('كشف فترات التسوية','''<div class="card"><p>لم يُضبط بدء الكشف بعد.</p>{{base_form|safe}}</div>''',base_form=base_form_html(None))
+  return page('كشف فترات التسوية','''<div class="card"><p>لم يُضبط بدء الكشف بعد.</p>{% if can_edit %}{{base_form|safe}}{% else %}<p class="muted">يرجى التواصل مع المدير لإعداد بداية الكشف.</p>{% endif %}</div>''',base_form=base_form_html(None),can_edit='settlements_edit' in set(getattr(g,'section_perms',set())))
  cur=chain[-1]
- return page('كشف فترات التسوية','''<div class="card"><div class="actions noprint"><a class="btn" href="{{url_for('settlements.current')}}">الفترة الجارية رقم {{cur.number}}</a>{% if 'cash_edit' in user_perms %}<a class="btn" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<a class="btn secondary" href="{{url_for('settlements.current_export')}}">تصدير الفترة الجارية Excel</a>{% if 'cash_edit' in user_perms %}<a class="btn secondary" href="{{url_for('settlements.mark')}}">تحديد مصروف تسوية سابقة</a><a class="btn secondary" href="{{url_for('cash.import_page')}}">استيراد Excel</a>{% endif %}<a class="btn secondary" href="{{url_for('cash.support_page')}}">بيانات مساندة</a>{% if session.get('role')=='manager' %}<a class="btn secondary" href="{{url_for('cash.backup')}}">نسخة احتياطية</a>{% endif %}</div>
- <form method="get" action="{{url_for('settlements.period')}}" class="fields noprint"><div><label>السنة</label><input type="number" name="year" min="2000" max="2100" value="{{cur.year}}"></div><div><label>الشهر</label><select name="month">{% for i,n in months %}<option value="{{i}}" {{'selected' if i==cur.number}}>{{n}}</option>{% endfor %}</select></div><div><button class="btn">عرض التسوية</button></div></form></div>
- <div class="grid"><div class="stat"><span>رصيد أول الفترة الجارية</span><b>{{money(cur.opening)}}</b></div><div class="stat"><span>الوارد</span><b>{{money(cur.cash_in)}}</b></div><div class="stat"><span>المنصرف</span><b>{{money(cur.cash_out)}}</b></div><div class="stat"><span>الرصيد الحالي</span><b class="{{'negative' if cur.closing<0 else ''}}">{{money(cur.closing)}}</b></div></div>
- <div class="card"><h2>المصروفات الفعلية والعهد — الفترة الجارية</h2><div class="grid"><div class="stat"><span>مصروفات المدير</span><b>{{money(cur.manager_out)}}</b></div><div class="stat"><span>مصروفات الموظفين (معتمد + معلق)</span><b>{{money(cur.staff_spent)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية (مدير + موظفون)</span><b>{{money(cur.actual_expenses)}}</b></div><div class="stat"><span>العهد المسلّمة للموظفين</span><b>{{money(cur.custody_out)}}</b></div><div class="stat"><span>المتبقي لدى الموظفين</span><b>{{money(cur.staff_remaining)}}</b></div></div><p class="muted">المنصرف من الخزينة = مصروفات المدير + العهد المسلّمة. المصروفات الفعلية = مصروفات المدير + ما أنفقه الموظفون فعليًا (معتمد ومعلق، دون المرفوض). المتبقي لدى الموظفين = العهد المسلّمة − مصروفاتهم − المرتجع (تراكمي حتى نهاية الفترة).</p></div>
- <div class="card"><h2>كشف فترات التسوية المتتابعة</h2><p class="muted">كل فترة مرتبطة بتسويتها، والحركات تُحدَّد بتاريخ الحركة الفعلي وتاريخ التسوية. رصيد آخر كل تسوية محفوظ ويُرحَّل رصيدًا لأول الفترة التالية. «المنصرف» يشمل ما سُلِّم عهدةً للموظفين؛ ومصروفات الموظفين الفعلية تظهر منفصلة ولا تُضاف إليه.</p><div class="tablewrap"><table><thead><tr><th>الفترة</th><th>الحالة</th><th>من</th><th>إلى</th><th>رصيد أول المدة</th><th>الوارد</th><th>المنصرف</th><th>منه: مصروفات المدير</th><th>منه: عهد الموظفين</th><th>رصيد آخر المدة</th><th>المصروفات الفعلية (مدير + موظفون)</th><th>المتبقي لدى الموظفين</th><th>مصروفات الموظفين (معتمد / معلق)</th><th class="noprint"></th></tr></thead><tbody>{% for p in chain %}<tr><td><b>{{'التسوية' if p.closed else 'الفترة'}} رقم {{p.number}}</b><br><small class="muted">{{p.label}}</small></td><td>{{'مغلقة' if p.closed else 'جارية'}}</td><td>{{p.start}}</td><td>{{p.end or 'مفتوحة'}}</td><td>{{money(p.opening)}}</td><td>{{money(p.cash_in)}}</td><td>{{money(p.cash_out)}}</td><td>{{money(p.manager_out)}}</td><td>{{money(p.custody_out)}}</td><td class="{{'negative' if p.closing<0 else ''}}"><b>{{money(p.closing)}}</b>{% if p.drift %}<br><small class="negative">تغيرت الحركات بعد التسوية</small>{% endif %}</td><td>{{money(p.actual_expenses)}}<br><small class="muted">مدير {{money(p.manager_out)}} + موظفون {{money(p.staff_spent)}}</small></td><td>{{money(p.staff_remaining)}}</td><td>{{egp(p.staff.totals.approved)}} معتمد<br><small class="muted">معلق {{egp(p.staff.totals.pending)}}</small></td><td class="noprint"><a class="btn secondary" href="{{url_for('settlements.detail',sid=p.id) if p.closed else url_for('settlements.current')}}">فتح</a></td></tr>{% endfor %}</tbody></table></div></div>
- {% if 'cash_edit' in user_perms %}<div class="card noprint"><h2>تسوية العهدة (الفترة رقم {{cur.number}})</h2>{{settle_html|safe}}</div>
- <div class="card noprint"><h2>ضبط بداية الكشف</h2>{{base_form|safe}}</div>{% endif %}''',
-  chain=chain,cur=cur,today=today,money=fmoney,egp=egp,months=list(enumerate(MONTHS,1)),settle_html=settle_form_html(cur,today),base_form=base_form_html(base))
+ can_edit='settlements_edit' in set(getattr(g,'section_perms',set()))
+ # page() supplies user_perms as a template context value; pass the effective edit flag explicitly below.
+ return page('التسويات','''<div class="card"><div class="actions noprint"><a class="btn" href="{{url_for('settlements.current')}}">الفترة الحالية رقم {{cur.number}}</a>{% if can_cash_edit %}<a class="btn" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<a class="btn secondary" href="{{url_for('settlements.current_export')}}">تصدير الفترة الحالية Excel</a>{% if can_edit %}<a class="btn secondary" href="{{url_for('settlements.mark')}}">تحديد مصروف تسوية سابقة</a>{% if can_cash_edit %}<a class="btn secondary" href="{{url_for('cash.import_page')}}">استيراد Excel</a>{% endif %}{% endif %}<button class="btn secondary" onclick="window.print()">طباعة</button></div>
+ <p class="muted">اختر أي تسوية سابقة أو الفترة الحالية لعرض تفاصيلها. {% if can_edit %}يمكنك إدارة التسويات من أدوات الإدارة أدناه.{% else %}هذا القسم متاح للموظفين للعرض فقط دون أي صلاحيات تعديل.{% endif %}</p>
+ <div class="tablewrap"><table><thead><tr><th>الفترة</th><th>الحالة</th><th>من</th><th>إلى</th><th>رصيد أول المدة</th><th>الوارد</th><th>المنصرف من الخزينة</th><th>مصروفات المدير</th><th>مصروفات الموظفين</th><th>إجمالي المصروفات الفعلية</th><th>رصيد آخر المدة</th><th>العهد المسلّمة</th><th>المتبقي لدى الموظفين</th><th></th></tr></thead><tbody>{% for p in chain %}<tr><td><b>{{'تسوية' if p.closed else 'الفترة الحالية'}} رقم {{p.number}}</b><br><small class="muted">{{p.label}}</small></td><td>{{'مغلقة' if p.closed else 'جارية'}}</td><td>{{p.start}}</td><td>{{p.end or 'حتى الآن'}}</td><td>{{money(p.opening)}}</td><td>{{money(p.cash_in)}}</td><td>{{money(p.cash_out)}}</td><td>{{money(p.manager_out)}}</td><td>{{money(p.staff_spent)}}</td><td><b>{{money(p.actual_expenses)}}</b></td><td><b>{{money(p.closing)}}</b></td><td>{{money(p.custody_out)}}</td><td>{{money(p.staff_remaining)}}</td><td><a class="btn secondary" href="{{url_for('settlements.detail',sid=p.id) if p.closed else url_for('settlements.current')}}">عرض</a></td></tr>{% endfor %}</tbody></table></div></div>
+ <div class="card"><h2>ملخص الفترة الحالية رقم {{cur.number}}</h2><div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(cur.opening)}}</b></div><div class="stat"><span>الوارد</span><b>{{money(cur.cash_in)}}</b></div><div class="stat"><span>رصيد الخزينة الحالي</span><b class="{{'negative' if cur.closing<0 else ''}}">{{money(cur.closing)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(cur.actual_expenses)}}</b></div></div></div>
+ <div class="card"><h2>قسم المصروفات — المدير والموظفون (بدون العهدة)</h2><div class="grid"><div class="stat"><span>مصروفات المدير</span><b>{{money(cur.manager_out)}}</b></div><div class="stat"><span>مصروفات الموظفين الفعلية (معتمد + معلق)</span><b>{{money(cur.staff_spent)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(cur.actual_expenses)}}</b></div></div><p class="muted">لا تُضاف العهد المسلّمة إلى المصروفات الفعلية مرة ثانية؛ يُحتسب ما أنفقه الموظفون فقط، دون المصروفات المرفوضة.</p></div>
+ <div class="card"><h2>قسم العهد — العهد المسلّمة والمتبقي لدى الموظفين</h2><div class="grid"><div class="stat"><span>إجمالي العهد المسلّمة</span><b>{{money(cur.custody_out)}}</b></div><div class="stat"><span>المتبقي لدى الموظفين</span><b>{{money(cur.staff_remaining)}}</b></div></div><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>العهد المسلّمة</th><th>المصروف</th><th>المرتجع</th><th>المتبقي لدى الموظف</th></tr></thead><tbody>{% for b in cur.staff.balances %}<tr><td>{{b.name}}</td><td>{{egp(b.handed)}}</td><td>{{egp(b.spent)}}</td><td>{{egp(b.returned)}}</td><td><b>{{egp(b.remaining)}}</b></td></tr>{% else %}<tr><td colspan="5">لا توجد عهد مسجلة.</td></tr>{% endfor %}</tbody></table></div></div>
+ {% if can_edit %}<div class="card noprint"><h2>إدارة التسوية الحالية</h2>{{settle_html|safe}}</div><div class="card noprint"><h2>ضبط بداية الكشف</h2>{{base_form|safe}}</div>{% endif %}''',
+  chain=chain,cur=cur,today=today,money=fmoney,egp=egp,months=list(enumerate(MONTHS,1)),settle_html=settle_form_html(cur,today),base_form=base_form_html(base),can_edit=can_edit,can_cash_edit='cash_edit' in set(getattr(g,'section_perms',set())))
 
 @bp.route('/base',methods=['POST'])
 def base():
@@ -249,7 +255,7 @@ def base():
 
 @bp.route('/period')
 def period():
- manager()
+ viewer()
  try:year=int(request.args.get('year',''));month=int(request.args.get('month',''))
  except ValueError:abort(400)
  if not 2000<=year<=2100 or not 1<=month<=12:abort(400)
@@ -322,16 +328,17 @@ def render_period(p,export_url):
  balance=p['opening'];rows=[]
  for e in p['entries']:
   balance=round(balance+e['cash_in']-e['cash_out'],2);rows.append((e,balance))
- return page(title,'''<div class="card"><h2>{{heading}}</h2><p class="muted">من {{p.start}} إلى {{p.end or 'اليوم (فترة مفتوحة)'}}{% if p.closed %} — مغلقة{% else %} — جارية{% endif %}</p><div class="actions noprint"><a class="btn secondary" href="{{url_for('settlements.home')}}">كل الفترات</a><a class="btn" href="{{export_url}}">تصدير Excel</a>{% if 'cash_edit' in user_perms %}<a class="btn secondary" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<button class="btn secondary" onclick="window.print()">طباعة</button>{% if p.closed and 'cash_edit' in user_perms %}<form method="post" action="{{url_for('settlements.delete',sid=p.id)}}" style="display:inline" onsubmit="return confirm('حذف نقطة التسوية فقط؟ لا تتغير حركات الخزينة، وتُعاد أرصدة الفترات التالية.')"><input type="hidden" name="csrf" value="{{token}}"><button class="btn secondary">حذف التسوية</button></form>{% endif %}</div></div>
+ can_edit='settlements_edit' in set(getattr(g,'section_perms',set()))
+ return page(title,'''<div class="card"><h2>{{heading}}</h2><p class="muted">من {{p.start}} إلى {{p.end or 'اليوم (فترة مفتوحة)'}}{% if p.closed %} — مغلقة{% else %} — جارية{% endif %}</p><div class="actions noprint"><a class="btn secondary" href="{{url_for('settlements.home')}}">كل الفترات</a><a class="btn" href="{{export_url}}">تصدير Excel</a>{% if can_cash_edit %}<a class="btn secondary" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<button class="btn secondary" onclick="window.print()">طباعة</button>{% if p.closed and can_edit %}<form method="post" action="{{url_for('settlements.delete',sid=p.id)}}" style="display:inline" onsubmit="return confirm('حذف نقطة التسوية فقط؟ لا تتغير حركات الخزينة، وتُعاد أرصدة الفترات التالية.')"><input type="hidden" name="csrf" value="{{token}}"><button class="btn secondary">حذف التسوية</button></form>{% endif %}</div></div>
  {% if p.drift %}<div class="alert">تغيّرت حركات الخزينة بعد حفظ هذه التسوية: الرصيد المحفوظ {{money(p.closing)}} والمحسوب الآن {{money(p.live_closing)}}. لم يُعدَّل أي رصيد محفوظ.</div>{% endif %}
  <div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(p.opening)}}</b></div><div class="stat"><span>إجمالي الوارد</span><b>{{money(p.cash_in)}}</b></div><div class="stat"><span>إجمالي المنصرف</span><b>{{money(p.cash_out)}}</b></div><div class="stat"><span>رصيد آخر المدة</span><b class="{{'negative' if p.closing<0 else ''}}">{{money(p.closing)}}</b></div></div>
- <div class="card"><h2>المصروفات الفعلية والعهد</h2><div class="grid"><div class="stat"><span>مصروفات المدير</span><b>{{money(p.manager_out)}}</b></div><div class="stat"><span>مصروفات الموظفين (معتمد + معلق)</span><b>{{money(p.staff_spent)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(p.actual_expenses)}}</b></div><div class="stat"><span>العهد المسلّمة للموظفين</span><b>{{money(p.custody_out)}}</b></div><div class="stat"><span>المتبقي لدى الموظفين</span><b>{{money(p.staff_remaining)}}</b></div></div><p class="muted">المنصرف من الخزينة = مصروفات المدير <b>{{money(p.manager_out)}}</b> + عهد مسلّمة <b>{{money(p.custody_out)}}</b>. المصروفات الفعلية = مصروفات المدير + ما أنفقه الموظفون فعليًا (دون المرفوض) ولا تُحتسب العهدة مرتين. المتبقي لدى الموظفين = العهد المسلّمة − مصروفاتهم − المرتجع (تراكمي حتى نهاية الفترة).</p></div>
- <div class="card"><h2>حركات الفترة ({{rows|length}})</h2><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>رقم الإذن</th><th>البيان</th><th>البند</th><th>المستلم</th><th>الجهة</th><th>وارد</th><th>منصرف</th><th>الرصيد</th><th class="noprint"></th></tr></thead><tbody><tr><td colspan="8">رصيد أول المدة</td><td>{{money(p.opening)}}</td><td class="noprint"></td></tr>{% for e,b in rows %}<tr><td>{{e.entry_date}}</td><td>{{e.voucher}}</td><td>{{e.description}}</td><td>{{e.category}}</td><td>{{e.payee or '—'}}</td><td>{{'موظف (عهدة)' if (e.id in linked or e.category=='عهدة') else ('—' if not e.cash_out else 'المدير')}}</td><td>{{money(e.cash_in) if e.cash_in else '—'}}</td><td>{{money(e.cash_out) if e.cash_out else '—'}}</td><td class="{{'negative' if b<0 else ''}}">{{money(b)}}</td><td class="noprint"><a href="{{url_for('cash.detail_page',entry_id=e.id)}}">تفاصيل</a>{% if 'cash_edit' in user_perms %} · <a href="{{url_for('cash.edit_page',entry_id=e.id)}}">تعديل</a>{% endif %}</td></tr>{% else %}<tr><td colspan="10">لا توجد حركات في هذه الفترة.</td></tr>{% endfor %}</tbody></table></div></div>
+ <div class="card"><h2>قسم المصروفات — المدير والموظفون (بدون العهدة)</h2><div class="grid"><div class="stat"><span>مصروفات المدير</span><b>{{money(p.manager_out)}}</b></div><div class="stat"><span>مصروفات الموظفين الفعلية (معتمد + معلق)</span><b>{{money(p.staff_spent)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(p.actual_expenses)}}</b></div></div></div><div class="card"><h2>قسم العهد — العهد المسلّمة والمتبقي لدى الموظفين</h2><div class="grid"><div class="stat"><span>العهد المسلّمة</span><b>{{money(p.custody_out)}}</b></div><div class="stat"><span>المتبقي لدى الموظفين</span><b>{{money(p.staff_remaining)}}</b></div></div></div>
+ <div class="card"><h2>حركات الفترة ({{rows|length}})</h2><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>رقم الإذن</th><th>البيان</th><th>البند</th><th>المستلم</th><th>الجهة</th><th>وارد</th><th>منصرف</th><th>الرصيد</th><th class="noprint"></th></tr></thead><tbody><tr><td colspan="8">رصيد أول المدة</td><td>{{money(p.opening)}}</td><td class="noprint"></td></tr>{% for e,b in rows %}<tr><td>{{e.entry_date}}</td><td>{{e.voucher}}</td><td>{{e.description}}</td><td>{{e.category}}</td><td>{{e.payee or '—'}}</td><td>{{'موظف (عهدة)' if (e.id in linked or e.category=='عهدة') else ('—' if not e.cash_out else 'المدير')}}</td><td>{{money(e.cash_in) if e.cash_in else '—'}}</td><td>{{money(e.cash_out) if e.cash_out else '—'}}</td><td class="{{'negative' if b<0 else ''}}">{{money(b)}}</td><td class="noprint">{% if can_cash_edit %}<a href="{{url_for('cash.detail_page',entry_id=e.id)}}">تفاصيل</a> · <a href="{{url_for('cash.edit_page',entry_id=e.id)}}">تعديل</a>{% else %}عرض فقط{% endif %}</td></tr>{% else %}<tr><td colspan="10">لا توجد حركات في هذه الفترة.</td></tr>{% endfor %}</tbody></table></div></div>
  <div class="card"><h2>مصروفات الموظفين الفعلية (منفصلة عن مصروفات المدير)</h2><div class="grid"><div class="stat"><span>معتمد</span><b>{{egp(s.totals.approved)}}</b></div><div class="stat"><span>معلق</span><b>{{egp(s.totals.pending)}}</b></div><div class="stat"><span>مرفوض</span><b>{{egp(s.totals.rejected)}}</b></div><div class="stat"><span>مرتجع</span><b>{{egp(s.totals.returned)}}</b></div></div><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>المستفيد</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>{% for x in s.spending_grouped %}<tr><td>{{x.spend_date}}</td><td>{{x.employee}}</td><td>{{x.payee}}</td><td>{{x.category}}</td><td>{{x.description}}</td><td>{{egp(x.amount_cents)}}{% if x.parts|length>1 %}<br><small class="muted">{% for p in x.parts %}{{egp(p)}}{% if not loop.last %} + {% endif %}{% endfor %}</small>{% endif %}</td><td>{{status[x.status]}}</td></tr>{% else %}<tr><td colspan="7">لا توجد.</td></tr>{% endfor %}</tbody></table></div></div>
  <div class="card"><h2>رصيد العهدة لكل موظف حتى نهاية الفترة</h2><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>المسلّم</th><th>المصروف</th><th>المرتجع</th><th>المتبقي</th></tr></thead><tbody>{% for b in s.balances %}<tr><td>{{b.name}}</td><td>{{egp(b.handed)}}</td><td>{{egp(b.spent)}}</td><td>{{egp(b.returned)}}</td><td><b>{{egp(b.remaining)}}</b></td></tr>{% else %}<tr><td colspan="5">لا توجد عهد.</td></tr>{% endfor %}</tbody></table></div></div>
- {% if not p.closed and 'cash_edit' in user_perms %}<div class="card noprint"><h2>تسوية العهدة</h2>{{settle_html|safe}}</div>{% endif %}''',
+ {% if not p.closed and can_edit %}<div class="card noprint"><h2>تسوية العهدة</h2>{{settle_html|safe}}</div>{% endif %}''',
   p=p,heading=title,rows=rows,s=p['staff'],export_url=export_url,today=date.today(),money=fmoney,egp=egp,status=STATUS,token=token(),
-  linked=linked_ids(),settle_html=settle_form_html(p,date.today()) if not p['closed'] else '')
+  linked=linked_ids(),settle_html=settle_form_html(p,date.today()) if not p['closed'] else '',can_edit=can_edit,can_cash_edit='cash_edit' in set(getattr(g,'section_perms',set())))
 
 def chain_period(sid):
  with db() as c:
@@ -344,11 +351,11 @@ def chain_period(sid):
 
 @bp.route('/<int:sid>')
 def detail(sid):
- manager();return render_period(chain_period(sid),url_for('settlements.export',sid=sid))
+ viewer();return render_period(chain_period(sid),url_for('settlements.export',sid=sid))
 
 @bp.route('/current')
 def current():
- manager();return render_period(chain_period(None),url_for('settlements.current_export'))
+ viewer();return render_period(chain_period(None),url_for('settlements.current_export'))
 
 def xlsx_response(name,p):
  from openpyxl import Workbook
@@ -367,12 +374,12 @@ def xlsx_response(name,p):
 
 @bp.route('/<int:sid>.xlsx')
 def export(sid):
- manager();p=chain_period(sid)
+ viewer();p=chain_period(sid)
  return xlsx_response(f"settlement_{p['year']}-{p['number']:02d}.xlsx",p)
 
 @bp.route('/current.xlsx')
 def current_export():
- manager();p=chain_period(None)
+ viewer();p=chain_period(None)
  return xlsx_response(f"current_period_{p['year']}-{p['number']:02d}.xlsx",p)
 
 @bp.route('/<int:sid>/delete',methods=['POST'])
