@@ -3,6 +3,8 @@
 نظام تسجيل التجار  CICO (مفتاح يبدأ بـ H)  و  PSP / قبول البطاقات (مفتاح يبدأ بـ SM)
 ملفات 1* = طلبات | ملفات 2* = ردود | ملفات 3* = عمليات
 """
+import hmac
+import secrets
 import os, re, io, json, sqlite3, datetime as dt
 from collections import defaultdict
 from urllib.parse import urlencode
@@ -58,6 +60,8 @@ CREATE INDEX IF NOT EXISTS mch_ix_t_term ON mch_transactions(termid);
 CREATE INDEX IF NOT EXISTS mch_ix_t_ent ON mch_transactions(entityid);
 CREATE INDEX IF NOT EXISTS mch_ix_t_date ON mch_transactions(local_date);
 CREATE INDEX IF NOT EXISTS mch_ix_t_type ON mch_transactions(op_type);
+CREATE TABLE IF NOT EXISTS mch_edit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, merchant_id INTEGER, field TEXT, old_value TEXT, new_value TEXT, changed_by TEXT, changed_at TEXT);
+CREATE INDEX IF NOT EXISTS mch_ix_edit_m ON mch_edit_log(merchant_id);
 """
 
 def get_db():
@@ -530,7 +534,7 @@ def f_kind(v): return KIND_AR.get(v, v)
 # ------------------------------------------------------------------- permissions
 # role/perms are put in the WSGI environ only by the SMART middleware (never from client headers)
 PERM_RULES = {"upload": "merchants_add", "add_response": "merchants_add",
-              "reject_merchant": "merchants_add", "unreject_merchant": "merchants_add",
+              "reject_merchant": "merchants_add", "unreject_merchant": "merchants_add", "edit_merchant": "merchants_edit",
               "delete_key": "merchants_delete", "delete_batch": "merchants_delete"}
 
 def can(perm):
@@ -547,7 +551,7 @@ def guard():
 def inject_perms():
     perms = (request.environ.get("smart.perms") or "").split(",")
     role = request.environ.get("smart.role")
-    return dict(can_add=can("merchants_add"), can_delete=can("merchants_delete"),
+    return dict(can_add=can("merchants_add"), can_delete=can("merchants_delete"), can_edit=can("merchants_edit"),
                 smart_role=role, smart_account=request.environ.get("smart.account", ""),
                 smart_nav=json.loads(request.environ.get("smart.nav") or "[]"))
 
@@ -777,6 +781,51 @@ def merchant(mid):
     jp = json.loads(m["raw_response"]) if m["raw_response"] else {}
     return render_template("merchant.html", m=m, keys=keys, stats=stats, txs=txs, jr=jr, jp=jp, d1=d1, d2=d2)
 
+
+EDIT_FIELDS = (("governorate", "المحافظة"), ("name_ar", "الاسم بالعربية"), ("name_en", "الاسم بالإنجليزية"), ("manager", "اسم المسئول"),
+               ("national_id", "الرقم القومي"), ("phone", "الهاتف"), ("email", "البريد الإلكتروني"), ("address", "العنوان"),
+               ("activity", "النشاط"), ("service", "الخدمة"), ("mcc", "MCC"), ("rate", "النسبة"),
+               ("machine_type", "نوع الماكينة"), ("machine_serial", "مسلسل الماكينة"), ("machine_code", "كود الماكينة"), ("replacement_code", "كود الاستبدال"),
+               ("mid_card", "MID البطاقة"), ("guarantor_code", "كود الضامن"), ("commercial_reg", "السجل التجاري"), ("tax_card", "البطاقة الضريبية"),
+               ("license", "الرخصة"), ("bank", "البنك"), ("iban", "IBAN"), ("contract_date", "تاريخ التعاقد"),
+               ("contract_status", "حالة العقد"), ("notes", "ملاحظات"))
+
+@app.route("/merchant/<int:mid>/edit", methods=["GET", "POST"])
+def edit_merchant(mid):
+    """Edit every merchant field (needs merchants_edit). Each change is logged; a governorate change also updates the merchant's linked operations."""
+    db = get_db()
+    m = db.execute("SELECT * FROM mch_merchants WHERE id=?", (mid,)).fetchone()
+    if not m: abort(404)
+    if "edit_csrf" not in session: session["edit_csrf"] = secrets.token_urlsafe(24)
+    values = {k: (m[k] or "") for k, _ in EDIT_FIELDS}
+    if request.method == "POST":
+        if not hmac.compare_digest(str(request.form.get("csrf_token", "")), str(session["edit_csrf"])): abort(400)
+        new = {k: " ".join(request.form.get(k, "").split()) if k != "notes" else request.form.get(k, "").strip() for k, _ in EDIT_FIELDS}
+        new["governorate"] = gov_norm(new["governorate"]) or new["governorate"]
+        errors = []
+        if not new["name_ar"] and not new["name_en"]: errors.append("اسم التاجر مطلوب (بالعربية أو بالإنجليزية).")
+        if not new["governorate"]: errors.append("المحافظة مطلوبة.")
+        errors += [f"حقل «{lab}» أطول من المسموح (500 حرف)." for k, lab in EDIT_FIELDS if len(new[k]) > 500]
+        if errors:
+            for e in errors: flash(e, "err")
+            values = new
+        else:
+            changes = [(k, m[k] or "", new[k]) for k, _ in EDIT_FIELDS if (m[k] or "") != new[k]]
+            if not changes:
+                flash("لا توجد تغييرات للحفظ", "ok"); return redirect(url_for("merchant", mid=mid))
+            sets = ", ".join(f"{k}=?" for k, _, _ in changes)   # column names come from the fixed EDIT_FIELDS list
+            db.execute(f"UPDATE mch_merchants SET {sets}, updated_at=? WHERE id=?", [v or None for _, _, v in changes] + [now(), mid])
+            who = request.environ.get("smart.account", "")
+            for k, old, val in changes:
+                db.execute("INSERT INTO mch_edit_log(merchant_id,field,old_value,new_value,changed_by,changed_at) VALUES(?,?,?,?,?,?)", (mid, k, old, val, who, now()))
+            if any(k == "governorate" for k, _, _ in changes):
+                db.execute("UPDATE mch_transactions SET gov=? WHERE merchant_id=?", (new["governorate"], mid))
+            db.commit()
+            flash(f"تم حفظ {len(changes)} تعديل على بيانات التاجر", "ok")
+            return redirect(url_for("merchant", mid=mid))
+    log = db.execute("SELECT * FROM mch_edit_log WHERE merchant_id=? ORDER BY id DESC LIMIT 20", (mid,)).fetchall()
+    labels = dict(EDIT_FIELDS)
+    return render_template("edit_merchant.html", m=m, fields=EDIT_FIELDS, values=values, log=log, labels=labels, csrf=session["edit_csrf"])
 
 @app.route("/merchant/<int:mid>/reject", methods=["POST"])
 def reject_merchant(mid):

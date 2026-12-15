@@ -34,6 +34,7 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 .tw{overflow:visible}table{font-size:11px}a{color:#000;text-decoration:none}.grid{grid-template-columns:repeat(4,1fr)}}
 </style></head><body>
 <aside><h1>نظام التجار<br><small style="font-weight:normal;color:#9ca3af">CICO &amp; PSP</small></h1>
+<a href="{{ url_for('dashboard') }}" class="{{ 'on' if request.endpoint=='dashboard' }}">📊 لوحة التحكم</a>
 <form action="{{ url_for('set_filters') }}" style="padding:0 14px 12px"><input type="hidden" name="next" value="{{ request.full_path.split('?')[0] }}">
 <label style="font-size:12px;color:#9ca3af">📍 المحافظة (لكل الصفحات)</label>
 <select name="gov" onchange="this.form.submit()" style="width:100%;margin:4px 0 8px"><option value="">كل المحافظات</option>
@@ -41,7 +42,6 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 <label style="font-size:12px;color:#9ca3af">📅 شهر العرض (لكل الصفحات)</label>
 <select name="month" onchange="this.form.submit()" style="width:100%;margin-top:4px"><option value="">كل الشهور</option>
 {% for m in month_options %}<option value="{{m}}" {{'selected' if m==month_current}}>{{m}}</option>{% endfor %}</select></form>
-<a href="{{ url_for('dashboard') }}" class="{{ 'on' if request.endpoint=='dashboard' }}">📊 لوحة المتابعة</a>
 {% if can_add %}<a href="{{ url_for('upload') }}" class="{{ 'on' if request.endpoint=='upload' }}">⬆️ رفع الملفات</a>{% endif %}
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">الطلبات والردود</div>
 <a href="{{ url_for('merchants') }}" class="{{ 'on' if request.endpoint in ('merchants','merchant') }}">🏪 التجار / الطلبات</a>
