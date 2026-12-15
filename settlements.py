@@ -80,19 +80,36 @@ def cash_totals(c,entries):
  custody=sum(e['cash_out'] for e in entries if e['id'] in linked or e['category']=='عهدة')
  return {'cash_in':round(cin,2),'cash_out':round(out,2),'custody_out':round(custody,2),'manager_out':round(out-custody,2)}
 
-def refresh_snapshots(c,only_missing=False,from_date=None):
- """Save opening/closing balances; the saved closing becomes the next opening (carry-forward)."""
- base=base_row(c)
- if not base:return
- opening=base['opening'];prev=None
- for s in c.execute('SELECT * FROM custody_settlements ORDER BY settle_date,id').fetchall():
-  need=(s['closing'] is None) if only_missing else (from_date is None or s['settle_date']>=from_date)
-  if need or s['closing'] is None:
-   t=cash_totals(c,entries_between(c,base,prev,s['settle_date']));closing=round(opening+t['cash_in']-t['cash_out'],2)
-   c.execute('UPDATE custody_settlements SET period_start=?,opening=?,cash_in=?,manager_out=?,custody_out=?,closing=? WHERE id=?',(day_after(prev) if prev else base['start_date'],opening,t['cash_in'],t['manager_out'],t['custody_out'],closing,s['id']))
-   opening=closing
-  else:opening=s['closing']
-  prev=s['settle_date']
+def refresh_snapshots(c, only_missing=False, from_date=None):
+    base = base_row(c)
+    if not base:
+        return
+    opening = round(float(base['opening'] or 0), 2)
+    prev = None
+    for s in c.execute('SELECT * FROM custody_settlements ORDER BY settle_date, id').fetchall():
+        t = cash_totals(c, entries_between(c, base, prev, s['settle_date']))
+        need = (s['closing'] is None) if only_missing else (from_date is None or s['settle_date'] >= from_date)
+        if need:
+            closing = round(opening + t['cash_in'] - t['cash_out'], 2)
+            c.execute(
+                """UPDATE custody_settlements
+                   SET period_start=?, opening=?, cash_in=?, manager_out=?, custody_out=?, closing=?
+                   WHERE id=?""",
+                (
+                    day_after(prev) if prev else base['start_date'],
+                    opening,
+                    t['cash_in'],
+                    t['manager_out'],
+                    t['custody_out'],
+                    closing,
+                    s['id'],
+                ),
+            )
+        else:
+            # حتى إذا لم يُعد حساب هذه الفترة، يجب أن يبدأ الرصيد التالي من إغلاقها الصحيح
+            closing = round(opening + t['cash_in'] - t['cash_out'], 2) if s['closing'] is None else float(s['closing'])
+        opening = closing
+        prev = s['settle_date']
 
 # ---------- employees (kept separate from the manager's own expenses) ----------
 def rng(col,start,end):
@@ -101,21 +118,51 @@ def rng(col,start,end):
  if end:sql.append(col+'<=?');args.append(end)
  return (' AND '.join(sql) or '1=1'),args
 
-def employee_balances(c,end):
- ea=[end] if end else []
- cond=lambda col:(' AND '+col+'<=?') if end else ''
- handed={r['i']:r['v'] for r in c.execute('SELECT a.employee_id i,SUM(a.amount_cents) v FROM staff_advances a WHERE 1=1'+cond('a.paid_date')+' GROUP BY a.employee_id',ea)}
- spent={r['i']:r['v'] for r in c.execute("SELECT a.employee_id i,SUM(s.amount_cents) v FROM staff_spending s JOIN staff_advances a ON a.id=s.advance_id WHERE s.status<>'rejected'"+cond('s.spend_date')+' GROUP BY a.employee_id',ea)}
- returned={r['i']:r['v'] for r in c.execute('SELECT a.employee_id i,SUM(r.amount_cents) v FROM advance_returns r JOIN staff_advances a ON a.id=r.advance_id WHERE 1=1'+cond('r.return_date')+' GROUP BY a.employee_id',ea)}
- names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM employees')}
- merged={}
- for i in handed:   # one line per person even if an employee was registered twice
-  key=norm_name(names.get(i,'—'));row=merged.setdefault(key,{'name':names.get(i,'—'),'handed':0,'spent':0,'returned':0})
-  row['handed']+=handed[i];row['spent']+=spent.get(i,0);row['returned']+=returned.get(i,0)
- out=sorted(merged.values(),key=lambda r:r['name'])
- for r in out:r['remaining']=r['handed']-r['spent']-r['returned']
- return out
+def employee_balances(c, end):
+    cond = lambda col: (' AND ' + col + '<=?') if end else ''
+    ea = [end] if end else []
 
+    handed = {
+        r['i']: (r['v'] or 0)
+        for r in c.execute(
+            'SELECT a.employee_id i, COALESCE(SUM(a.amount_cents),0) v FROM staff_advances a WHERE 1=1'
+            + cond('a.paid_date') + ' GROUP BY a.employee_id',
+            ea,
+        )
+    }
+    spent = {
+        r['i']: (r['v'] or 0)
+        for r in c.execute(
+            "SELECT a.employee_id i, COALESCE(SUM(s.amount_cents),0) v FROM staff_spending s JOIN staff_advances a ON a.id=s.advance_id WHERE s.status<>'rejected'"
+            + cond('s.spend_date') + ' GROUP BY a.employee_id',
+            ea,
+        )
+    }
+    returned = {
+        r['i']: (r['v'] or 0)
+        for r in c.execute(
+            'SELECT a.employee_id i, COALESCE(SUM(r.amount_cents),0) v FROM advance_returns r JOIN staff_advances a ON a.id=r.advance_id WHERE 1=1'
+            + cond('r.return_date') + ' GROUP BY a.employee_id',
+            ea,
+        )
+    }
+    names = {r['id']: r['name'] for r in c.execute('SELECT id, name FROM employees')}
+    merged = {}
+    all_emp_ids = set(handed.keys()) | set(spent.keys()) | set(returned.keys())
+    for i in all_emp_ids:
+        key = norm_name(names.get(i, '—'))
+        row = merged.setdefault(
+            key, {'name': names.get(i, '—'), 'handed': 0, 'spent': 0, 'returned': 0}
+        )
+        row['handed'] += handed.get(i, 0)
+        row['spent'] += spent.get(i, 0)
+        row['returned'] += returned.get(i, 0)
+
+    out = sorted(merged.values(), key=lambda r: r['name'])
+    for r in out:
+        r['remaining'] = r['handed'] - r['spent'] - r['returned']
+    return out
+  
 def group_spending(rows):
  """One line per real operation: the same date/employee/payee/item/description/status is shown once with the summed
  amount, even when it was split automatically across two custodies. Totals are never changed by this grouping."""

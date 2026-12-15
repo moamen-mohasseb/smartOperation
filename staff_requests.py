@@ -234,11 +234,12 @@ def _audit(c,request_id,target_type,target_id,action,before,after,note):
     c.execute('''INSERT INTO staff_cash_review_log(request_id,target_type,target_id,action,actor,before_json,after_json,note) VALUES(?,?,?,?,?,?,?,?)''',
         (request_id,target_type,target_id,action,session.get('account') or session.get('username') or 'manager',json.dumps(before,ensure_ascii=False,default=str),json.dumps(after,ensure_ascii=False,default=str),note))
 
-def _refresh_cash_settlements(c,dates):
-    dates=[d for d in dates if d]
+def _refresh_cash_settlements(c, dates):
+    dates = [d for d in dates if d]
     if dates:
-        from settlements import base_row,refresh_snapshots
-        if base_row(c):refresh_snapshots(c,from_date=min(dates))
+        from settlements import base_row, refresh_snapshots
+        if base_row(c):
+            refresh_snapshots(c, only_missing=False, from_date=None)
 
 def _edit_cash_entry(c,r):
     entry_id=r['target_id'] or r['cash_entry_id'];old=c.execute('SELECT * FROM cash_entries WHERE id=?',(entry_id,)).fetchone()
@@ -282,84 +283,310 @@ def _edit_cash_entry(c,r):
     _refresh_cash_settlements(c,[old['entry_date'],day])
     return before,after
 
-def _cancel_target(c,r):
-    target_type=r['target_type'] or ('cash' if r['cash_entry_id'] else 'spending');target_id=r['target_id'] or r['cash_entry_id'] or r['spending_id']
-    if target_type=='spending':
-        old=c.execute('SELECT * FROM staff_spending WHERE id=?',(target_id,)).fetchone()
-        if not old:abort(404)
-        if old['status']=='rejected':raise ValueError('المصروف مرفوض بالفعل.')
-        before=_json_row(old);c.execute("UPDATE staff_spending SET status='rejected',reviewed_at=CURRENT_TIMESTAMP,review_note=? WHERE id=?",('إلغاء بطلب مراجعة الموظف',target_id))
-        return target_type,target_id,before,_json_row(c.execute('SELECT * FROM staff_spending WHERE id=?',(target_id,)).fetchone())
-    if target_type!='cash':raise ValueError('نوع الحركة غير مدعوم.')
-    old=c.execute('SELECT * FROM cash_entries WHERE id=?',(target_id,)).fetchone()
-    if not old:abort(404)
-    before=_json_row(old)
-    adv=c.execute('SELECT * FROM staff_advances WHERE cash_entry_id=?',(target_id,)).fetchone()
-    if adv:
-        if c.execute('SELECT 1 FROM staff_spending WHERE advance_id=? LIMIT 1',(adv['id'],)).fetchone() or c.execute('SELECT 1 FROM advance_returns WHERE advance_id=? LIMIT 1',(adv['id'],)).fetchone():
-            raise ValueError('لا يمكن إلغاء تسليم عهدة لها مصروفات أو مرتجعات مسجلة؛ عدّل الحركة أو عالج المصروفات والمرتجعات أولًا.')
-        c.execute('UPDATE staff_cash_requests SET advance_id=NULL WHERE advance_id=?',(adv['id'],))
-        c.execute('DELETE FROM staff_advances WHERE id=?',(adv['id'],))
-    ret=c.execute('SELECT * FROM advance_returns WHERE cash_entry_id=?',(target_id,)).fetchone()
-    if ret:c.execute('DELETE FROM advance_returns WHERE id=?',(ret['id'],))
-    c.execute('UPDATE staff_cash_requests SET cash_entry_id=NULL WHERE cash_entry_id=?',(target_id,))
-    c.execute('DELETE FROM cash_entries WHERE id=?',(target_id,))
-    c.execute('INSERT INTO cash_audit(action,record_id,old_value,new_value) VALUES(?,?,?,?)',('staff_review_cancel',target_id,json.dumps(before,ensure_ascii=False,default=str),'{}'))
-    _refresh_cash_settlements(c,[old['entry_date']])
-    return target_type,target_id,before,{}
-
-@bp.post('/manager/<int:request_id>/review-action')
-def review_action(request_id):
-    if role()!='manager':abort(403)
-    check_post();action=request.form.get('action','').strip()
-    if action not in ('approve','change','cancel'):abort(400)
-    manager_note=request.form.get('manager_note','').strip()[:1500]
-    if action in ('change','cancel') and not manager_note:
-        flash('يرجى كتابة سبب التعديل أو الإلغاء.');return redirect(url_for('.manager'))
-    with db() as c:
-        try:
-            c.execute('BEGIN IMMEDIATE')
-            r=c.execute("SELECT * FROM staff_cash_requests WHERE id=? AND kind='review'",(request_id,)).fetchone()
-            if not r:abort(404)
-            if r['status']!='pending':abort(409)
-            target_type=r['target_type'] or ('cash' if r['cash_entry_id'] else 'spending');target_id=r['target_id'] or r['cash_entry_id'] or r['spending_id']
-            if action=='approve':
-                table='cash_entries' if target_type=='cash' else 'staff_spending';row=c.execute(f'SELECT * FROM {table} WHERE id=?',(target_id,)).fetchone()
-                if not row:abort(404)
-                before=_json_row(row)
-                if target_type=='spending' and row['status']=='pending':
-                    c.execute("UPDATE staff_spending SET status='approved',reviewed_at=CURRENT_TIMESTAMP,review_note='اعتماد كما هو بعد طلب المراجعة' WHERE id=?",(target_id,))
-                    row=c.execute('SELECT * FROM staff_spending WHERE id=?',(target_id,)).fetchone()
-                after=_json_row(row);status='approved'
-            elif action=='change':
-                if target_type=='cash':before,after=_edit_cash_entry(c,r)
-                elif target_type=='spending':
-                    old=c.execute('SELECT * FROM staff_spending WHERE id=?',(target_id,)).fetchone()
-                    if not old:abort(404)
-                    day=request.form.get('spend_date','').strip()
-                    try:date.fromisoformat(day)
-                    except ValueError:raise ValueError('تاريخ المصروف غير صحيح.')
-                    payee=request.form.get('payee','').strip()[:200];category=request.form.get('category','').strip()[:120];description=request.form.get('description','').strip()[:1000];invoice=request.form.get('invoice','').strip()[:120];amount=cents(request.form.get('amount'))
-                    if not payee or not category or not description:raise ValueError('المستفيد والبند والبيان حقول مطلوبة.')
-                    before=_json_row(old)
-                    c.execute('''UPDATE staff_spending SET spend_date=?,payee=?,category=?,description=?,invoice=?,amount_cents=?,status='approved',reviewed_at=CURRENT_TIMESTAMP,review_note=? WHERE id=?''',(day,payee,category,description,invoice,amount,'تم التعديل والاعتماد: '+manager_note,target_id))
-                    after=_json_row(c.execute('SELECT * FROM staff_spending WHERE id=?',(target_id,)).fetchone())
-                else:raise ValueError('نوع الحركة غير مدعوم.')
-                status='approved'
-            else:
-                target_type,target_id,before,after=_cancel_target(c,r);status='rejected'
-            c.execute('UPDATE staff_cash_requests SET status=?,decided_at=CURRENT_TIMESTAMP,decided_by=?,manager_note=?,decision_action=? WHERE id=?',(status,session.get('account') or '',manager_note,action,request_id))
-            _audit(c,request_id,target_type,target_id,action,before,after,manager_note)
-            c.commit()
-        except ValueError as exc:
-            c.rollback();flash(str(exc));return redirect(url_for('.manager'))
-        except BaseException:c.rollback();raise
-    flash({'approve':'تم اعتماد العملية كما هي.','change':'تم تعديل العملية واعتمادها وتحديث الأرصدة والتسويات.','cancel':'تم إلغاء العملية وتحديث الأرصدة والتسويات.'}[action])
-    return redirect(url_for('.manager'))
-
 @bp.get('/manager/review-log')
 def review_log():
     if role()!='manager':abort(403)
     with db() as c:
         rows=c.execute('''SELECT l.*,e.name employee_name FROM staff_cash_review_log l LEFT JOIN staff_cash_requests r ON r.id=l.request_id LEFT JOIN employees e ON e.id=r.employee_id ORDER BY l.id DESC LIMIT 500''').fetchall()
     return page('سجل مراجعة طلبات الموظفين','''<div class="card"><h2>سجل قرارات المدير والتغييرات</h2><div class="tablewrap"><table><tr><th>التاريخ</th><th>الطلب</th><th>الموظف</th><th>النوع</th><th>الحركة</th><th>القرار</th><th>قبل التعديل</th><th>بعد التعديل</th><th>ملاحظة المدير</th></tr>{% for x in rows %}<tr><td>{{x.created_at}}</td><td>#{{x.request_id}}</td><td>{{x.employee_name or '—'}}</td><td>{{x.target_type}}</td><td>#{{x.target_id}}</td><td>{{x.action}}</td><td><pre style="white-space:pre-wrap;max-width:320px">{{x.before_json}}</pre></td><td><pre style="white-space:pre-wrap;max-width:320px">{{x.after_json}}</pre></td><td>{{x.note}}</td></tr>{% else %}<tr><td colspan="9">لا توجد سجلات.</td></tr>{% endfor %}</table></div></div>''',rows=rows)
+from datetime import datetime
+
+def _ensure_cancellation_schema(c):
+    """إضافة أعمدة الإلغاء والتدقيق بشكل آمن وغير متلف للبيانات الموجودة."""
+    cols = {r['name'] for r in c.execute('PRAGMA table_info(cash_entries)')}
+    for col, col_type in (
+        ('is_cancelled', 'INTEGER NOT NULL DEFAULT 0'),
+        ('cancelled_at', 'TEXT'),
+        ('cancelled_by', "TEXT NOT NULL DEFAULT ''"),
+        ('cancel_reason', "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in cols:
+            c.execute(f'ALTER TABLE cash_entries ADD COLUMN {col} {col_type}')
+
+    log_cols = {r['name'] for r in c.execute('PRAGMA table_info(staff_cash_review_log)')}
+    for col, col_type in (
+        ('old_value', "TEXT NOT NULL DEFAULT '{}'"),
+        ('new_value', "TEXT NOT NULL DEFAULT '{}'"),
+        ('actor_name', "TEXT NOT NULL DEFAULT ''"),
+        ('action_at', 'TEXT'),
+        ('cancel_reason', "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in log_cols:
+            c.execute(f'ALTER TABLE staff_cash_review_log ADD COLUMN {col} {col_type}')
+
+
+def _recalculate_employee_custody(c, entry_id, actor, now_str, reason):
+    """يعيد احتساب العهدة والمصروفات والمرتجعات المرتبطة بحركة الخزينة الملغاة ويعيد المتبقي لدى الموظف."""
+    adv = c.execute('SELECT * FROM staff_advances WHERE cash_entry_id=?', (entry_id,)).fetchone()
+    if adv:
+        c.execute(
+            """UPDATE staff_advances
+               SET amount_cents = 0,
+                   note = CASE WHEN note = '' THEN ? ELSE note || ' | ' || ? END
+               WHERE id = ?""",
+            (
+                f'[ملغاة بتاريخ {now_str} بواسطة {actor} — السبب: {reason}]',
+                f'[ملغاة بتاريخ {now_str} بواسطة {actor} — السبب: {reason}]',
+                adv['id'],
+            ),
+        )
+        c.execute(
+            """UPDATE staff_spending
+               SET status = 'rejected',
+                   reviewed_at = ?,
+                   review_note = CASE WHEN review_note = '' THEN ? ELSE review_note || ' | ' || ? END
+               WHERE advance_id = ? AND status = 'pending'""",
+            (
+                now_str,
+                f'مرفوض تلقائيًا لإلغاء العهدة ({reason})',
+                f'مرفوض تلقائيًا لإلغاء العهدة ({reason})',
+                adv['id'],
+            ),
+        )
+        rem_cents, spent_cents, returned_cents = summary(c, adv['id'])
+        return {
+            'advance_id': adv['id'],
+            'employee_id': adv['employee_id'],
+            'handed': 0.0,
+            'spent': spent_cents / 100.0,
+            'returned': returned_cents / 100.0,
+            'recalculated_remaining': rem_cents / 100.0,
+        }
+
+    ret = c.execute('SELECT * FROM advance_returns WHERE cash_entry_id=?', (entry_id,)).fetchone()
+    if ret:
+        c.execute(
+            """UPDATE advance_returns
+               SET amount_cents = 0,
+                   note = CASE WHEN note = '' THEN ? ELSE note || ' | ' || ? END
+               WHERE id = ?""",
+            (
+                f'[ملغى بتاريخ {now_str} بواسطة {actor} — السبب: {reason}]',
+                f'[ملغى بتاريخ {now_str} بواسطة {actor} — السبب: {reason}]',
+                ret['id'],
+            ),
+        )
+        adv_parent = c.execute('SELECT id, employee_id FROM staff_advances WHERE id=?', (ret['advance_id'],)).fetchone()
+        if adv_parent:
+            rem_cents, spent_cents, returned_cents = summary(c, adv_parent['id'])
+            return {
+                'advance_id': adv_parent['id'],
+                'employee_id': adv_parent['employee_id'],
+                'spent': spent_cents / 100.0,
+                'returned': returned_cents / 100.0,
+                'recalculated_remaining': rem_cents / 100.0,
+            }
+    return None
+
+
+def _cancel_target(c, r, manager_note=''):
+    """ينفّذ إلغاءً فعليًا دون حذف الحركة الأصلية ويعيد القيم القديمة والجديدة."""
+    _ensure_cancellation_schema(c)
+    actor = session.get('account') or session.get('username') or 'المدير'
+    now_str = datetime.now().isoformat(timespec='seconds')
+    reason = (manager_note or r['note'] or 'إلغاء بقرار المدير').strip()
+
+    target_type = r['target_type'] or ('cash' if r['cash_entry_id'] else 'spending')
+    target_id = r['target_id'] or r['cash_entry_id'] or r['spending_id']
+
+    if target_type == 'spending':
+        old = c.execute('SELECT * FROM staff_spending WHERE id=?', (target_id,)).fetchone()
+        if not old:
+            abort(404)
+        if old['status'] == 'rejected':
+            raise ValueError('المصروف ملغى بالفعل.')
+
+        before = _json_row(old)
+        c.execute(
+            """UPDATE staff_spending
+               SET status = 'rejected',
+                   reviewed_at = ?,
+                   review_note = ?
+               WHERE id = ?""",
+            (now_str, f'ملغى بواسطة {actor} بتاريخ {now_str} — السبب: {reason}', target_id),
+        )
+        after = _json_row(c.execute('SELECT * FROM staff_spending WHERE id=?', (target_id,)).fetchone())
+        adv_row = c.execute('SELECT employee_id FROM staff_advances WHERE id=?', (old['advance_id'],)).fetchone()
+        rem_cents, spent_cents, returned_cents = summary(c, old['advance_id'])
+        after.update({
+            'employee_id': adv_row['employee_id'] if adv_row else None,
+            'recalculated_employee_remaining': rem_cents / 100.0,
+            'cancelled_by': actor,
+            'cancelled_at': now_str,
+            'cancel_reason': reason,
+        })
+        _refresh_cash_settlements(c, [old['spend_date']])
+        return target_type, target_id, before, after
+
+    if target_type != 'cash':
+        raise ValueError('نوع الحركة غير مدعوم.')
+
+    old = c.execute('SELECT * FROM cash_entries WHERE id=?', (target_id,)).fetchone()
+    if not old:
+        abort(404)
+    if old['is_cancelled']:
+        raise ValueError('الحركة ملغاة بالفعل.')
+
+    before = _json_row(old)
+    cancel_badge = f'[ملغاة بتاريخ {now_str} بواسطة {actor} — السبب: {reason}]'
+    new_note = f"{old['note']} {cancel_badge}".strip() if old['note'] else cancel_badge
+
+    # الإبقاء على الحركة الأصلية في السجل دون حذف وعكس أثرها المالي في الخزينة
+    c.execute(
+        """UPDATE cash_entries
+           SET cash_in = 0,
+               cash_out = 0,
+               is_cancelled = 1,
+               cancelled_at = ?,
+               cancelled_by = ?,
+               cancel_reason = ?,
+               note = ?
+           WHERE id = ?""",
+        (now_str, actor, reason, new_note, target_id),
+    )
+
+    custody_recalc = _recalculate_employee_custody(c, target_id, actor, now_str, reason)
+    after = _json_row(c.execute('SELECT * FROM cash_entries WHERE id=?', (target_id,)).fetchone())
+    after.update({
+        'cancelled_by': actor,
+        'cancelled_at': now_str,
+        'cancel_reason': reason,
+    })
+    if custody_recalc:
+        after['custody_recalculation'] = custody_recalc
+
+    c.execute(
+        'INSERT INTO cash_audit(action, record_id, old_value, new_value) VALUES(?, ?, ?, ?)',
+        (
+            'staff_review_cancel',
+            target_id,
+            json.dumps(before, ensure_ascii=False, default=str),
+            json.dumps(after, ensure_ascii=False, default=str),
+        ),
+    )
+    _refresh_cash_settlements(c, [old['entry_date']])
+    return target_type, target_id, before, after
+
+
+@bp.post('/manager/<int:request_id>/review-action')
+def review_action(request_id):
+    if role() != 'manager':
+        abort(403)
+    check_post()
+    action = request.form.get('action', '').strip()
+    if action not in ('approve', 'change', 'cancel'):
+        abort(400)
+
+    manager_note = request.form.get('manager_note', '').strip()[:1500]
+    if action in ('change', 'cancel') and not manager_note:
+        flash('يرجى كتابة سبب التعديل أو الإلغاء.')
+        return redirect(url_for('.manager'))
+
+    actor = session.get('account') or session.get('username') or 'المدير'
+    now_str = datetime.now().isoformat(timespec='seconds')
+
+    with db() as c:
+        try:
+            c.execute('BEGIN IMMEDIATE')
+            _ensure_cancellation_schema(c)
+            r = c.execute("SELECT * FROM staff_cash_requests WHERE id=? AND kind='review'", (request_id,)).fetchone()
+            if not r:
+                abort(404)
+            if r['status'] != 'pending':
+                abort(409)
+
+            target_type = r['target_type'] or ('cash' if r['cash_entry_id'] else 'spending')
+            target_id = r['target_id'] or r['cash_entry_id'] or r['spending_id']
+
+            if action == 'approve':
+                table = 'cash_entries' if target_type == 'cash' else 'staff_spending'
+                row = c.execute(f'SELECT * FROM {table} WHERE id=?', (target_id,)).fetchone()
+                if not row:
+                    abort(404)
+                before = _json_row(row)
+                if target_type == 'spending' and row['status'] == 'pending':
+                    c.execute(
+                        "UPDATE staff_spending SET status='approved', reviewed_at=?, review_note='اعتماد كما هو بعد طلب المراجعة' WHERE id=?",
+                        (now_str, target_id),
+                    )
+                    row = c.execute('SELECT * FROM staff_spending WHERE id=?', (target_id,)).fetchone()
+                after = _json_row(row)
+                req_status = 'approved'
+            elif action == 'change':
+                if target_type == 'cash':
+                    before, after = _edit_cash_entry(c, r)
+                elif target_type == 'spending':
+                    old = c.execute('SELECT * FROM staff_spending WHERE id=?', (target_id,)).fetchone()
+                    if not old:
+                        abort(404)
+                    day = request.form.get('spend_date', '').strip()
+                    try:
+                        date.fromisoformat(day)
+                    except ValueError:
+                        raise ValueError('تاريخ المصروف غير صحيح.')
+                    payee = request.form.get('payee', '').strip()[:200]
+                    category = request.form.get('category', '').strip()[:120]
+                    description = request.form.get('description', '').strip()[:1000]
+                    invoice = request.form.get('invoice', '').strip()[:120]
+                    amount = cents(request.form.get('amount'))
+                    if not payee or not category or not description:
+                        raise ValueError('المستفيد والبند والبيان حقول مطلوبة.')
+                    before = _json_row(old)
+                    c.execute(
+                        """UPDATE staff_spending
+                           SET spend_date=?, payee=?, category=?, description=?, invoice=?, amount_cents=?,
+                               status='approved', reviewed_at=?, review_note=?
+                           WHERE id=?""",
+                        (day, payee, category, description, invoice, amount, now_str, 'تم التعديل والاعتماد: ' + manager_note, target_id),
+                    )
+                    after = _json_row(c.execute('SELECT * FROM staff_spending WHERE id=?', (target_id,)).fetchone())
+                else:
+                    raise ValueError('نوع الحركة غير مدعوم.')
+                req_status = 'approved'
+            else:
+                # مسار الإلغاء الفعلي: لا يتحول أبدًا إلى "اعتماد كما هو" ولا يحذف الحركة الأصلية
+                target_type, target_id, before, after = _cancel_target(c, r, manager_note)
+                req_status = 'rejected'
+
+            c.execute(
+                """UPDATE staff_cash_requests
+                   SET status=?, decided_at=?, decided_by=?, manager_note=?, decision_action=?
+                   WHERE id=?""",
+                (req_status, now_str, actor, manager_note, action, request_id),
+            )
+            c.execute(
+                """INSERT INTO staff_cash_review_log
+                   (request_id, target_type, target_id, action, actor, before_json, after_json, note,
+                    old_value, new_value, actor_name, action_at, cancel_reason)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    request_id,
+                    target_type,
+                    target_id,
+                    action,
+                    actor,
+                    json.dumps(before, ensure_ascii=False, default=str),
+                    json.dumps(after, ensure_ascii=False, default=str),
+                    manager_note,
+                    json.dumps(before, ensure_ascii=False, default=str),
+                    json.dumps(after, ensure_ascii=False, default=str),
+                    actor,
+                    now_str,
+                    manager_note if action == 'cancel' else '',
+                ),
+            )
+            c.commit()
+        except ValueError as exc:
+            c.rollback()
+            flash(str(exc))
+            return redirect(url_for('.manager'))
+        except BaseException:
+            c.rollback()
+            raise
+
+    flash({
+        'approve': 'تم اعتماد العملية كما هي.',
+        'change': 'تم تعديل العملية واعتمادها وتحديث الأرصدة والتسويات.',
+        'cancel': 'تم إلغاء العملية وتحديث الأرصدة والتسويات وسجل التدقيق.',
+    }[action])
+    return redirect(url_for('.manager'))
