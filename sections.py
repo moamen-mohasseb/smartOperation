@@ -59,7 +59,7 @@ def endpoint_section(ep):
  if ep.startswith('cash.'):return 'cash'
  if ep.startswith('allowances.'):return 'allowances'
  if ep.startswith('reserve.'):return 'reserve'
- if ep in ('staff_requests.manager','staff_requests.decide'):return 'requests'
+ if ep in ('staff_requests.manager','staff_requests.decide','staff_requests.review_action','staff_requests.review_log'):return 'requests'
  if ep=='mobile.treasury':return 'cash'
  if ep=='mobile.mills':return 'mills'
  if ep=='mobile.ops':return 'merchants'
