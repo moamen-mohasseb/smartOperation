@@ -1,9 +1,9 @@
-{% extends 'base.html' %}
+﻿{% extends 'base.html' %}
 {% block content %}
 {% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
   <h2>مطابقة تقرير Excel مع قاعدة البيانات</h2>
   <p>يمكن مقارنة الحركات الواردة في الملف الأصلي مع الشهر والمحافظة المختارين دون تعديل المعاملات.</p>
-  <form action="{{ url_for('reconcile') }}" method="post" enctype="multipart/form-data" style="display:flex;gap:12px;flex-wrap:wrap">
+  <form action="{{ url_for('imports.reconcile') }}" method="post" enctype="multipart/form-data" style="display:flex;gap:12px;flex-wrap:wrap">
     <input name="file" type="file" accept=".xlsx" required>
     <input name="sheet" value="MillTRans" aria-label="اسم شيت الحركات">
     <button class="btn" type="submit">تنزيل تقرير المطابقة Excel</button>
@@ -11,7 +11,7 @@
 </section>{% endif %}
 <div class="heading"><div><h1>استيراد البيانات</h1><p>رفع ملفات تعريف المطاحن أو الحركات اليومية بصيغة XLSX</p></div></div>
 {% if can_add %}<section class="panel">
-  <form action="{{ url_for('uploads') }}" method="post" enctype="multipart/form-data" class="uploadform">
+  <form action="{{ url_for('imports.uploads') }}" method="post" enctype="multipart/form-data" class="uploadform">
     <label>نوع الملف
       <select name="kind" id="kind" onchange="document.getElementById('sheet').value=this.value==='mills'?'MillsData':'MillTRans'">
         <option value="transactions">الحركات اليومية</option><option value="mills">تعريف المطاحن</option>
@@ -32,8 +32,8 @@
     {% for job in jobs %}
       <tr><td>{{ job.filename }}</td><td>{{ job.status }}</td><td>{{ job.processed }} / {{ job.total }}</td>
         <td>{{ job.inserted }}</td><td>{{ job.skipped }}</td><td>{{ job.unknown }}</td>
-        <td>{% if job.kind == 'transactions' %}<a href="{{ url_for('download_import_issues', batch_id=job.id) }}">تقرير الأخطاء</a>{% else %}—{% endif %}</td>
-        <td>{% if job.status not in ('running','queued') %}{% if can_delete %}<form method="post" action="{{ url_for('delete_upload_history', batch_id=job.id) }}" onsubmit="return confirm('حذف سجل المهمة فقط دون المساس بالحركات؟')"><button class="btn" type="submit">حذف</button></form>{% else %}—{% endif %}{% else %}قيد التنفيذ{% endif %}</td>
+        <td>{% if job.kind == 'transactions' %}<a href="{{ url_for('imports.download_import_issues', batch_id=job.id) }}">تقرير الأخطاء</a>{% else %}—{% endif %}</td>
+        <td>{% if job.status not in ('running','queued') %}{% if can_delete %}<form method="post" action="{{ url_for('imports.delete_upload_history', batch_id=job.id) }}" onsubmit="return confirm('حذف سجل المهمة فقط دون المساس بالحركات؟')"><button class="btn" type="submit">حذف</button></form>{% else %}—{% endif %}{% else %}قيد التنفيذ{% endif %}</td>
       </tr>
     {% else %}<tr><td colspan="8">لا توجد مهام حتى الآن</td></tr>{% endfor %}
     </tbody>
@@ -46,8 +46,8 @@
     <tbody>
     {% for b in batches %}
     <tr><td>{{ b.created_at }}</td><td>{{ b.file_name }}</td><td>{{ b.inserted }}</td><td>{{ b.skipped }}</td><td>{{ b.unknown }}</td><td>{{ b.issue_count }}</td>
-      <td><a href="{{ url_for('download_import_issues', batch_id=b.id) }}">تنزيل Excel</a></td>
-      <td>{% if can_delete %}<form method="post" action="{{ url_for('delete_upload_history', batch_id=b.id) }}" onsubmit="return confirm('حذف بيانات سجل الاستيراد فقط دون حذف حركات المطاحن؟')"><button class="btn" type="submit">حذف السجل</button></form>{% else %}—{% endif %}</td></tr>
+      <td><a href="{{ url_for('imports.download_import_issues', batch_id=b.id) }}">تنزيل Excel</a></td>
+      <td>{% if can_delete %}<form method="post" action="{{ url_for('imports.delete_upload_history', batch_id=b.id) }}" onsubmit="return confirm('حذف بيانات سجل الاستيراد فقط دون حذف حركات المطاحن؟')"><button class="btn" type="submit">حذف السجل</button></form>{% else %}—{% endif %}</td></tr>
     {% else %}<tr><td colspan="8">لا توجد عمليات استيراد</td></tr>{% endfor %}
     </tbody>
   </table></div>
@@ -65,12 +65,12 @@
   const target = document.getElementById('import-job-rows');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const statusNames = {queued:'في الانتظار',running:'جارٍ الاستيراد',completed:'مكتمل',failed:'فشل',interrupted:'متوقف'};
-  const issuesPrefix = {{ url_for('download_import_issues', batch_id='BATCHID') | tojson }};
+  const issuesPrefix = {{ url_for('imports.download_import_issues', batch_id='BATCHID') | tojson }};
   const canDelete = {{ can_delete | tojson }};
-  const deletePattern = {{ url_for('delete_upload_history', batch_id='BATCHID') | tojson }};
+  const deletePattern = {{ url_for('imports.delete_upload_history', batch_id='BATCHID') | tojson }};
   async function refresh(){
     try {
-      const response = await fetch({{ url_for('import_jobs_api') | tojson }}, {cache:'no-store'});
+      const response = await fetch({{ url_for('api.import_jobs_api') | tojson }}, {cache:'no-store'});
       if (!response.ok) return;
       const data = await response.json();
       target.innerHTML = data.map(j => {
@@ -86,3 +86,5 @@
 })();
 </script>
 {% endblock %}
+
+

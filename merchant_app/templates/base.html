@@ -34,21 +34,21 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 .tw{overflow:visible}table{font-size:11px}a{color:#000;text-decoration:none}.grid{grid-template-columns:repeat(4,1fr)}}
 </style></head><body>
 <aside><h1>نظام التجار<br><small style="font-weight:normal;color:#9ca3af">CICO &amp; PSP</small></h1>
-<a href="{{ url_for('dashboard') }}" class="{{ 'on' if request.endpoint=='dashboard' }}">📊 لوحة التحكم</a>
-<form action="{{ url_for('set_filters') }}" style="padding:0 14px 12px"><input type="hidden" name="next" value="{{ request.full_path.split('?')[0] }}">
+<a href="{{ url_for('dashboard.dashboard') }}" class="{{ 'on' if request.endpoint=='dashboard' }}">📊 لوحة التحكم</a>
+<form action="{{ url_for('dashboard.set_filters') }}" style="padding:0 14px 12px"><input type="hidden" name="next" value="{{ request.full_path.split('?')[0] }}">
 <label style="font-size:12px;color:#9ca3af">📍 المحافظة (لكل الصفحات)</label>
 <select name="gov" onchange="this.form.submit()" style="width:100%;margin:4px 0 8px"><option value="">كل المحافظات</option>
 {% for g in gov_options %}<option value="{{g}}" {{'selected' if g==gov_current}}>{{g}}</option>{% endfor %}</select>
 <label style="font-size:12px;color:#9ca3af">📅 شهر العرض (لكل الصفحات)</label>
 <select name="month" onchange="this.form.submit()" style="width:100%;margin-top:4px"><option value="">كل الشهور</option>
 {% for m in month_options %}<option value="{{m}}" {{'selected' if m==month_current}}>{{m}}</option>{% endfor %}</select></form>
-{% if can_add %}<a href="{{ url_for('upload') }}" class="{{ 'on' if request.endpoint=='upload' }}">⬆️ رفع الملفات</a>{% endif %}
+{% if can_add %}<a href="{{ url_for('uploads.upload') }}" class="{{ 'on' if request.endpoint=='upload' }}">⬆️ رفع الملفات</a>{% endif %}
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">الطلبات والردود</div>
-<a href="{{ url_for('merchants') }}" class="{{ 'on' if request.endpoint in ('merchants','merchant') }}">🏪 التجار / الطلبات</a>
+<a href="{{ url_for('merchants.merchants') }}" class="{{ 'on' if request.endpoint in ('merchants','merchant') }}">🏪 التجار / الطلبات</a>
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">العمليات</div>
-<a href="{{ url_for('transactions') }}" class="{{ 'on' if request.endpoint=='transactions' }}">🔎 الاستعلام عن العمليات</a>
+<a href="{{ url_for('transactions.transactions') }}" class="{{ 'on' if request.endpoint=='transactions' }}">🔎 الاستعلام عن العمليات</a>
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">النظام</div>
-<a href="{{ url_for('batches') }}" class="{{ 'on' if request.endpoint=='batches' }}">🗂️ سجل الملفات</a>
+<a href="{{ url_for('uploads.batches') }}" class="{{ 'on' if request.endpoint=='batches' }}">🗂️ سجل الملفات</a>
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">SMART</div>
 {% if smart_nav %}<a href="/">⌂ SMART الرئيسية</a>{% for s in smart_nav %}{% if s.key!='merchants' %}<a href="{{s.url}}">{{s.label}}</a>{% endif %}{% endfor %}{% endif %}
 <a href="/change-password">تغيير كلمة السر</a>
@@ -56,7 +56,7 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 <main>{% with msgs=get_flashed_messages(with_categories=true) %}{% for c,m in msgs %}<div class="flash {{c}}">{{m}}</div>{% endfor %}{% endwith %}
 {% if gov_current or month_current %}<div class="flash" style="background:#dbeafe;color:#1e3a8a">🔎 العرض مقيّد:
 {% if gov_current %}محافظة <b>{{gov_current}}</b>{% endif %}{% if gov_current and month_current %} · {% endif %}{% if month_current %}شهر <b>{{month_current}}</b>{% endif %}
-— <a href="{{ url_for('set_filters', next=request.full_path.split('?')[0]) }}">عرض الكل</a></div>{% endif %}
+— <a href="{{ url_for('dashboard.set_filters', next=request.full_path.split('?')[0]) }}">عرض الكل</a></div>{% endif %}
 <div class="toolbar noprint"><button type="button" onclick="window.print()">🖨 طباعة</button>
 {% if request.endpoint in ('dashboard','merchants','merchant','transactions') %}<a class="btn g" href="{{ request.script_root }}{{ request.path }}?{{ request.query_string.decode() }}{{ '&' if request.query_string }}export=1">⬇ تصدير Excel</a>{% endif %}</div>
 <div class="printonly"><b>نظام التجار CICO &amp; PSP</b> — {% block ptitle %}{% endblock %}

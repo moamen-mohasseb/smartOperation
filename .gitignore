@@ -1,3 +1,14 @@
 __pycache__/
 smart.db
-a.py
+a.py.smart_secret
+*.db
+*.db.imported
+*.sqlite3
+*.xlsx
+logs/
+__pycache__/
+*.pyc
+*.bak
+release_tmp/
+*.zip
+

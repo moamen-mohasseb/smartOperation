@@ -3,15 +3,14 @@ import sqlite3,csv,io
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date
 from flask import Blueprint,request,session,redirect,url_for,flash,abort,Response
+import migrations
 from acl import manager_like
 from cash_routes import ledger
 bp=Blueprint('reserve',__name__,url_prefix='/reserve');DB=None;page=None
 
 def setup(database,render):
  global DB,page;DB=database;page=render
- with db() as c:
-  c.executescript('''CREATE TABLE IF NOT EXISTS reserve_settings(id INTEGER PRIMARY KEY CHECK(id=1),opening_cents INTEGER NOT NULL DEFAULT 0,opening_date TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS reserve_entries(id INTEGER PRIMARY KEY,date TEXT NOT NULL,description TEXT NOT NULL,category TEXT NOT NULL DEFAULT '',counterparty TEXT NOT NULL DEFAULT '',voucher TEXT NOT NULL DEFAULT '',received_cents INTEGER NOT NULL DEFAULT 0 CHECK(received_cents>=0),paid_cents INTEGER NOT NULL DEFAULT 0 CHECK(paid_cents>=0),note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,CHECK((received_cents>0 AND paid_cents=0) OR (paid_cents>0 AND received_cents=0)));CREATE INDEX IF NOT EXISTS ix_reserve_date ON reserve_entries(date,id);''')
+ migrations.ensure(database)   # schema: migrations/
 
 def db():
  c=sqlite3.connect(DB,timeout=15);c.row_factory=sqlite3.Row;c.execute('PRAGMA foreign_keys=ON');return c
@@ -68,10 +67,7 @@ def home():
   for x in transactions:
    running+=x['received_cents']-x['paid_cents'];totalin+=x['received_cents'];totalout+=x['paid_cents'];rows.append((x,running))
   main=primary_balance(c)
- return page('الخزينة المجنبة – حساب مستقل','''<div class="card"><p class="muted">هذه الخزينة مستقلة تمامًا عن الرئيسية: إضافة الوارد أو المنصرف هنا لا تنشئ حركة بالخزينة الرئيسية. الإجمالي المعروض معلوماتي فقط ولا يمثل عملية تحويل.</p></div><div class="grid"><div class="stat"><span>رصيد افتتاحي للمجنب</span><b>{{f(opening)}}</b></div><div class="stat"><span>وارد المجنب</span><b>{{f(inc)}}</b></div><div class="stat"><span>منصرف المجنب</span><b>{{f(out)}}</b></div><div class="stat"><span>متبقي المجنب</span><b>{{f(balance)}}</b></div></div><div class="card"><h2>مقارنة الأرصدة</h2><div class="grid"><div class="stat"><span>رصيد الخزينة المجنبة</span><b>{{f(balance)}}</b></div><div class="stat"><span>الرصيد الحالي للخزينة الرئيسية</span><b>{{f(main)}}</b></div><div class="stat"><span>المجموع المعلوماتي</span><b>{{f(balance+main)}}</b></div></div><p class="muted">الرصيد الرئيسي هو الرصيد الحالي للفترة الجارية في كشف التسوية (وليس رصيد شهر). إجمالي الرصيدين معلوماتي ولا يُرحّل لأي دفتر.</p></div>
- {% if not setting %}<div class="card"><h2>تأسيس الخزينة المجنبة</h2><form method="post" class="fields"><input type="hidden" name="action" value="opening"><div><label>رصيد أول المدة</label><input name="opening" type="number" step="0.01" value="0" required></div><div><label>التاريخ</label><input name="opening_date" type="date" value="{{today}}" required></div><div><button class="btn">تأسيس الرصيد</button></div></form></div>{% endif %}
- <div class="card"><h2>تسجيل حركة جديدة</h2><form method="post" class="fields"><input type="hidden" name="action" value="entry"><div><label>التاريخ</label><input name="entry_date" type="date" value="{{today}}" required></div><div><label>البيان</label><input name="description" required></div><div><label>التصنيف</label><input name="category"></div><div><label>من / إلى</label><input name="counterparty"></div><div><label>رقم الإذن</label><input name="voucher"></div><div><label>وارد</label><input name="received" type="number" step="0.01" min="0" value="0"></div><div><label>منصرف</label><input name="paid" type="number" step="0.01" min="0" value="0"></div><div><label>ملاحظات</label><input name="note"></div><div><button class="btn">حفظ حركة المجنب</button></div></form></div>
- <div class="card"><div class="actions"><h2>كشف المجنب</h2><a class="btn secondary" href="{{url_for('reserve.export')}}">تصدير CSV</a></div><div class="tablewrap"><table><tr><th>التاريخ</th><th>البيان</th><th>التصنيف</th><th>المتعامل</th><th>وارد</th><th>منصرف</th><th>الرصيد</th><th>ملاحظة</th></tr>{% for x,r in rows %}<tr><td>{{x.date}}</td><td>{{x.description}}</td><td>{{x.category}}</td><td>{{x.counterparty}}</td><td>{{f(x.received_cents)}}</td><td>{{f(x.paid_cents)}}</td><td>{{f(r)}}</td><td>{{x.note}}</td></tr>{% else %}<tr><td colspan="8">لا توجد حركات حتى الآن.</td></tr>{% endfor %}</table></div></div>''',setting=setting,opening=original,inc=totalin,out=totalout,balance=running,main=main,rows=rows,f=f,today=date.today().isoformat())
+ return page('الخزينة المجنبة – حساب مستقل','reserve/home.html',setting=setting,opening=original,inc=totalin,out=totalout,balance=running,main=main,rows=rows,f=f,today=date.today().isoformat())
 
 @bp.route('/export.csv')
 def export():

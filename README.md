@@ -74,21 +74,36 @@ python unified_server.py
 ## 6) هيكل المشروع
 
 ```
-unified_server.py      الخادم والدخول والحماية وشاشة المستخدمين وتركيب التطبيقات الفرعية
+unified_server.py      الخادم والدخول والحماية وشاشة المستخدمين وتركيب التطبيقات الفرعية (مسارات رقيقة)
 sections.py            سجل الأقسام والصلاحيات (مصدر واحد للحماية والقوائم)
 acl.py                 مساعد صغير للتحقق داخل الأقسام
-app.py                 الصفحة الرئيسية والتقييم والقوالب المشتركة
-cash_routes.py         الخزينة الرئيسية (حركات، استيراد، تفاصيل)
-settlements.py         كشف فترات التسوية
-allowances.py          عهد الموظفين        staff_requests.py   طلبات الموظفين
-reserve.py             الخزينة المجنبة
-mills_app/             تحليل المطاحن (تطبيق Flask مُركَّب على /mills-analytics)
-merchant_app/          التجار والعمليات (مُركَّب على /merchant-system)
+app.py                 التقييم والصفحة الرئيسية، وتحميل القالب العام
+cash_routes.py         الخزينة الرئيسية (حركات، استيراد، تفاصيل)       settlements.py   كشف فترات التسوية
+allowances.py          عهد الموظفين   staff_requests.py   طلبات الموظفين   reserve.py   الخزينة المجنبة   mobile.py   نسخة الموبايل
+services/              منطق الأعمال (دوال تأخذ conn وتُرجع نتائج، بلا Flask): الإلغاء، العهد، التسويات، التدقيق، دفتر الخزينة
+migrations/            كل تغييرات المخطط (مرقّمة ومسجّلة في schema_migrations): python -m migrations smart.db
+templates/             قوالب HTML للنظام الرئيسي: base.html + مجلد لكل قسم (cash, allowances, settlements, mobile ...)
+mills_app/             تحليل المطاحن (تطبيق Flask مُركَّب على /mills-analytics، قوالبه داخله)
+merchant_app/          التجار والعمليات (مُركَّب على /merchant-system، قوالبه داخله)
 merchant_import/       بيانات التجار القديمة للدمج لمرة واحدة
+tests/                 اختبارات الوحدة للخدمات + اختبار HTTP على نسخة من قاعدتك + مقارنة HTML للصفحات
 cash_import.py         قراءة ملفات Excel للخزينة      make_backup.py   نسخة احتياطية آمنة
 network_settings.json  المضيف والمنفذ والعنوان العام
 logs/                  سجل التشغيل
 smart.db               قاعدة البيانات الوحيدة (لا تُشارَك ولا تُستبدل بالتحديثات)
+```
+
+### الطبقات
+مسارات Flask: صلاحية + CSRF + قراءة النموذج ثم استدعاء خدمة ثم عرض قالب. قواعد المال (الإلغاء، أرصدة العهد، ترحيل التسويات، التدقيق)
+في `services/` فقط، وكل قرار مالي في معاملة واحدة. لا DDL داخل المسارات أو `setup()`: يُشغَّل الترحيل مرة واحدة عند الإقلاع.
+
+### الاختبارات
+```
+python -m unittest discover -s tests -v                       اختبارات الوحدة (دون خادم)
+set SMART_REAL_DB=C:\path\copy_of_smart.db
+python -m unittest tests.integration_http -v                  من البداية للنهاية على نسخة من قاعدتك
+python tests/golden_pages.py capture golden_before            قبل أي تعديل في القوالب
+python tests/golden_pages.py compare golden_before            بعده: يطبع كل صفحة تغيّر HTML الخاص بها
 ```
 
 ## 7) قاعدة البيانات
