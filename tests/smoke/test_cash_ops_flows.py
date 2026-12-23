@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from flask import Flask, g, render_template_string, session
+from flask import Flask, g, render_template, render_template_string, session
 
 import allowances as allowances_mod
 import cash_routes as cash_mod
@@ -14,7 +14,8 @@ from tools.fix_cash_dates import find_date_fixes
 
 
 def _make_full_ops_app(db_path: Path, base_dir: Path) -> Flask:
-    app = Flask(__name__)
+    root = Path(__file__).resolve().parents[2]
+    app = Flask(__name__, template_folder=str(root / "templates"), static_folder=str(root / "static"))
     app.secret_key = "test-secret"
 
     @app.route("/")
@@ -22,9 +23,8 @@ def _make_full_ops_app(db_path: Path, base_dir: Path) -> Flask:
         return "home"
 
     def render(title: str, body: str, **kw):
-        return render_template_string(
-            "<h1>{{title}}</h1>" + render_template_string(body, **kw), title=title
-        )
+        inner = render_template(body, **kw) if body.endswith(".html") else render_template_string(body, **kw)
+        return render_template_string("<h1>{{title}}</h1>" + inner, title=title)
 
     @app.before_request
     def inject_actor():

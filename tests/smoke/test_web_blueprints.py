@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from flask import Blueprint, Flask, g, render_template_string, session
+from flask import Blueprint, Flask, g, render_template, render_template_string, session
 
 import reserve as reserve_mod
 import settlements as settlements_mod
@@ -11,7 +11,8 @@ from smart.infrastructure.db.sqlite_uow import open_sqlite
 
 
 def _make_app(db_path: Path) -> Flask:
-    app = Flask(__name__)
+    root = Path(__file__).resolve().parents[2]
+    app = Flask(__name__, template_folder=str(root / "templates"), static_folder=str(root / "static"))
     app.secret_key = "test-secret"
 
     # Minimal stub blueprint endpoints referenced by templates
@@ -36,9 +37,8 @@ def _make_app(db_path: Path) -> Flask:
     app.register_blueprint(cash_stub)
 
     def render(title: str, body: str, **kw):
-        return render_template_string(
-            "<h1>{{title}}</h1>" + render_template_string(body, **kw), title=title
-        )
+        inner = render_template(body, **kw) if body.endswith(".html") else render_template_string(body, **kw)
+        return render_template_string("<h1>{{title}}</h1>" + inner, title=title)
 
     @app.before_request
     def inject_actor():

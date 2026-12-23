@@ -1,7 +1,16 @@
 __pycache__/
+*.pyc
 smart.db
 smart.db-shm
 smart.db-wal
+*.db
+*.db.imported
+*.sqlite3
+*.xlsx
 .smart_secret
+logs/
+release_tmp/
 *.bak
+*.zip
+.pytest_cache/
 a.py

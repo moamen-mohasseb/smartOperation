@@ -150,7 +150,7 @@ def select():
             return redirect(url_for(".home"))
     return page(
         "اختيار اسم الموظف – حساب العهد",
-        '''<div class="card"><p>هذا الحساب مشترك، واختيار الاسم لا يثبت هوية المستخدم. تظهر عهدة الاسم المختار فقط.</p><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>الموظف</label><select name="employee_id" required>{% for e in employees %}<option value="{{e.id}}" {% if e.id==selected %}selected{% endif %}>{{e.name}}</option>{% endfor %}</select></div><div><button class="btn">فتح عهدتي</button></div></form></div>''',
+        'allowances/select.html',
         employees=employees,
         selected=session.get("staff_employee"),
         token=_csrf_token(),
@@ -190,7 +190,7 @@ def home():
         employees = c.execute("SELECT id,name FROM employees WHERE active=1 ORDER BY name").fetchall()
         balance = employee_balance(c, employee["id"]) if employee else None
     if employee:
-        return page("الرئيسية – إجمالي العهد", STAFF_HOME, employee=employee, balance=balance, items=items, money=money)
+        return page("الرئيسية – إجمالي العهد", 'allowances/home_2.html', employee=employee, balance=balance, items=items, money=money)
     totals = {}
     for a in items:
         row = totals.setdefault(
@@ -205,11 +205,7 @@ def home():
     grand_total = {k: sum(x[k] for x in employee_totals) for k in ("count", "received", "spent", "returns", "remaining")}
     return page(
         "عهد الموظفين",
-        '''<div class="card"><div class="actions"><a class="btn secondary" href="{{url_for('main_sections')}}">الرئيسية</a>{% if not manager %}<a class="btn secondary" href="{{url_for('allowances.select')}}">تغيير الموظف المختار</a>{% endif %}</div><p class="muted">تُخصم العهدة من الخزينة الرئيسية <strong>مرة واحدة عند التسليم</strong>. مصروفات الموظف تُسجّل في تفاصيل العهدة دون خصم جديد من الخزينة الرئيسية. الرصيد المتاح لا يشمل المصروفات المعلقة أو المعتمدة.</p></div>
-    {% if manager and pending_staff_count is defined and pending_staff_count() %}<div class="alert">عدد طلبات الموظفين بانتظار قرارك: {{pending_staff_count()}}. <a href="{{url_for('staff_requests.manager')}}">فتح طلبات الموظفين للاعتماد</a></div>{% endif %}
-    {% if manager %}<div class="card"><h2>تسليم عهدة جديدة لموظف</h2><form method="post" action="{{url_for('allowances.give')}}" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>الموظف</label><select name="employee_id" required>{% for e in employees %}<option value="{{e.id}}">{{e.name}}</option>{% endfor %}</select></div><div><label>التاريخ</label><input type="date" name="paid_date" value="{{today}}" required></div><div><label>قيمة العهدة (جنيه)</label><input type="number" name="amount" min="0.01" step="0.01" required></div><div><label>رقم إذن الصرف</label><input name="voucher"></div><div><label>ملاحظات</label><input name="note"></div><div><button class="btn">تسجيل التسليم وخصمه من الخزينة الرئيسية</button></div></form></div>{% endif %}
-    {% if employee_totals %}<div class="card"><h2>إجمالي العهد لكل موظف</h2><p class="muted">المتبقي هنا مجموع أرصدة كل عهد الموظف. تظل كل عهدة مستقلة في السجل أدناه، ويُسجل كل مصروف على عهدة واحدة.</p><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>عدد العهد</th><th>إجمالي المستلم</th><th>إجمالي المنصرف/المحجوز</th><th>إجمالي المرتجع</th><th>إجمالي المتبقي مع الموظف</th></tr></thead><tbody>{% for x in employee_totals %}<tr><td>{{x.name}}</td><td>{{x.count}}</td><td>{{money(x.received)}}</td><td>{{money(x.spent)}}</td><td>{{money(x.returns)}}</td><td><strong>{{money(x.remaining)}}</strong></td></tr>{% endfor %}</tbody>{% if manager and employee_totals|length>1 %}<tfoot><tr><th>الإجمالي العام</th><th>{{grand_total.count}}</th><th>{{money(grand_total.received)}}</th><th>{{money(grand_total.spent)}}</th><th>{{money(grand_total.returns)}}</th><th>{{money(grand_total.remaining)}}</th></tr></tfoot>{% endif %}</table></div></div>{% endif %}
-    <div class="card"><h2>سجل العهد</h2><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>التاريخ</th><th>المستلم</th><th>المنصرف/المحجوز</th><th>المرتجع</th><th>المتبقي</th><th>تفاصيل</th></tr></thead><tbody>{% for a in items %}<tr><td>{{a.name}}</td><td>{{a.paid_date}}</td><td>{{money(a.amount_cents)}}</td><td>{{money(a.spent)}}</td><td>{{money(a.returns)}}</td><td>{{money(a.remaining)}}</td><td><a href="{{url_for('allowances.detail',advance_id=a.id)}}">فتح العهدة</a></td></tr>{% else %}<tr><td colspan="7">لا توجد عهد مسجلة.</td></tr>{% endfor %}</tbody></table></div></div>''',
+        'allowances/home.html',
         items=items,
         employee_totals=employee_totals,
         grand_total=grand_total,
@@ -285,7 +281,7 @@ def add_expense():
         ).fetchall()
     return page(
         "إضافة مصروف",
-        EXPENSE_PAGE,
+        'allowances/add_expense.html',
         employee=employee,
         balance=balance,
         recent=recent,
@@ -339,9 +335,7 @@ def detail(advance_id):
         balance = employee_balance(c, advance["employee_id"])
     return page(
         "عهدة: " + advance["name"],
-        '''<div class="grid" style="margin-bottom:16px"><div class="stat"><span>قيمة العهدة</span><b>{{money(advance.amount_cents)}}</b></div><div class="stat"><span>المصروفات (بما فيها المعلقة)</span><b>{{money(spent)}}</b></div><div class="stat"><span>المرتجع</span><b>{{money(returned)}}</b></div><div class="stat"><span>المتبقي من هذه العهدة</span><b>{{money(available)}}</b></div></div>{% if not manager %}<div class="card"><p>إجمالي المتبقي مع الموظف من كل العهد: <strong>{{money(balance.remaining)}}</strong> جنيه</p><div class="actions"><a class="btn" href="{{url_for('allowances.add_expense')}}">إضافة مصروف</a><a class="btn secondary" href="{{url_for('staff_requests.my_requests')}}">طلب عهدة وطلباتي</a></div></div>{% else %}<div class="card"><h2>إضافة مصروف على العهدة</h2><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>التاريخ</label><input type="date" name="spend_date" value="{{today}}" required></div><div><label>المبلغ</label><input type="number" name="amount" step="0.01" min="0.01" max="{{'%.2f'|format(available/100)}}" required></div><div><label>المستلم أو المورد</label><input name="payee" required></div><div><label>التصنيف</label><input name="category" list="staff-categories" required><datalist id="staff-categories"><option>مستلزمات مكتبية</option><option>كهرباء</option><option>صيانة</option><option>انتقالات</option><option>ضيافة</option><option>مشتريات</option></datalist></div><div><label>تفاصيل ما تم شراؤه / سبب الصرف</label><input name="description" required></div><div><label>رقم الفاتورة</label><input name="invoice"></div><div><label>ملاحظات</label><input name="note"></div><div><button class="btn">حفظ المصروف</button></div></form></div>{% endif %}
-    {% if manager %}<div class="card"><h2>إرجاع جزء غير مستخدم إلى الخزينة الرئيسية</h2><form method="post" action="{{url_for('allowances.return_cash',advance_id=advance.id)}}" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>المبلغ المرتجع</label><input name="amount" type="number" min="0.01" step="0.01" max="{{'%.2f'|format(available/100)}}" required></div><div><label>تاريخ الإرجاع</label><input name="return_date" type="date" value="{{today}}" required></div><div><label>ملاحظة</label><input name="note"></div><div><button class="btn secondary">تسجيل المرتجع إلى الرئيسية</button></div></form></div>{% endif %}
-    <div class="card"><h2>تفصيل الصرف</h2><div class="tablewrap"><table><tr><th>اليوم</th><th>المستلم</th><th>الصنف / البيان</th><th>التصنيف</th><th>المبلغ</th><th>الحالة</th><th>ملاحظات</th>{% if manager %}<th>الاعتماد</th>{% endif %}</tr>{% for x in transactions %}<tr><td>{{x.spend_date}}</td><td>{{x.payee}}</td><td>{{x.description}}</td><td>{{x.category}}</td><td>{{money(x.amount_cents)}}</td><td>{{'معلق' if x.status=='pending' else ('معتمد' if x.status=='approved' else 'مرفوض')}}</td><td>{{x.note}} {{x.review_note}}</td>{% if manager %}<td>{% if x.status=='pending' %}<form method="post" action="{{url_for('allowances.review',spend_id=x.id)}}"><input type="hidden" name="csrf_token" value="{{token}}"><button class="btn" name="decision" value="approved">اعتماد</button> <button class="btn danger" name="decision" value="rejected">رفض</button></form>{% endif %}</td>{% endif %}</tr>{% else %}<tr><td colspan="8">لا توجد مصروفات بعد.</td></tr>{% endfor %}</table></div></div>{% if returns %}<div class="card"><h2>المبالغ المرتجعة</h2>{% for x in returns %}<p>{{x.return_date}} — {{money(x.amount_cents)}} جنيه — {{x.note}}</p>{% endfor %}</div>{% endif %}<div class="actions"><a class="btn secondary" href="{{url_for('allowances.home')}}">العودة للعهد</a><a class="btn secondary" href="{{url_for('allowances.export',advance_id=advance.id)}}">تصدير CSV</a></div>''',
+        'allowances/detail.html',
         advance=advance,
         balance=balance,
         transactions=transactions,

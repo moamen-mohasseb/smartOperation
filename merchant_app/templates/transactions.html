@@ -10,6 +10,6 @@
 <div class="grid"><div class="kpi a"><small>عدد النتائج</small><b>{{tot[0]|num}}</b></div><div class="kpi b"><small>إجمالي المبلغ</small><b>{{tot[1]|num}}</b></div><div class="kpi d"><small>عدد التجار</small><b>{{tot[2]|num}}</b></div></div>
 <div class="card tw"><table><tr><th>التاريخ</th><th>النوع</th><th>الخدمة</th><th>المبلغ</th><th>TID</th><th>MID</th><th>التاجر</th><th>الرقم القومي</th><th>الهاتف</th><th>المحافظة</th><th>النشاط</th><th>RefNum</th><th>الكارت</th></tr>
 {% for r in rows %}<tr><td>{{r.local_date}}<br><small class="mut">{{r.local_time}}</small></td><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{{r.service_type}}</td><td>{{r.amount|money}}</td><td>{{r.termid}}</td><td>{{r.entityid}}</td>
-<td>{% if r.merchant_id %}<a href="{{url_for('merchant',mid=r.merchant_id)}}">{{r.name_ar or r.name_en}}</a>{% else %}<span class="badge wait">غير مربوط</span><br><small class="mut">{{r.acceptor_name}}</small>{% endif %}</td>
+<td>{% if r.merchant_id %}<a href="{{url_for('merchants.merchant',mid=r.merchant_id)}}">{{r.name_ar or r.name_en}}</a>{% else %}<span class="badge wait">غير مربوط</span><br><small class="mut">{{r.acceptor_name}}</small>{% endif %}</td>
 <td>{{r.national_id or ''}}</td><td>{{r.phone or ''}}</td><td>{{r.governorate or r.address1 or ''}}</td><td>{{r.activity or ''}}</td><td>{{r.refnum}}</td><td>{{r.mask_pan}}</td></tr>
 {% else %}<tr><td colspan="13" class="mut">لا توجد نتائج</td></tr>{% endfor %}</table>{% include "pager.html" %}</div>{% endblock %}

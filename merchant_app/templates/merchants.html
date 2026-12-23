@@ -6,7 +6,7 @@
 <label>نوع المفتاح<select name="type"><option value="">الكل</option><option value="CICO" {{'selected' if typ=='CICO'}}>CICO</option><option value="PSP" {{'selected' if typ=='PSP'}}>PSP</option></select></label>
 <button>بحث</button></form>
 <div class="card tw"><table><tr><th>#</th><th>التاجر</th><th>الرقم القومي</th><th>الهاتف</th><th>المحافظة</th><th>النشاط</th><th>مفاتيح CICO (H)</th><th>مفاتيح PSP (SM)</th><th>الحالة</th><th>العمليات</th><th>المبلغ</th></tr>
-{% for m in rows %}<tr><td>{{m.id}}</td><td><a href="{{url_for('merchant',mid=m.id)}}">{{m.name_ar or m.name_en}}</a><br><small class="mut">{{m.name_en if m.name_ar}}</small></td>
+{% for m in rows %}<tr><td>{{m.id}}</td><td><a href="{{url_for('merchants.merchant',mid=m.id)}}">{{m.name_ar or m.name_en}}</a><br><small class="mut">{{m.name_en if m.name_ar}}</small></td>
 <td>{{m.national_id}}</td><td>{{m.phone}}</td><td>{{m.governorate}}</td><td>{{m.activity}}</td>
 <td>{% for t in (m.cico_tids or '').split() %}<span class="badge CICO">{{t}}</span>{% endfor %}</td>
 <td>{% for t in (m.psp_tids or '').split() %}<span class="badge PSP">{{t}}</span>{% endfor %}</td>

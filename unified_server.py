@@ -179,7 +179,7 @@ def forbidden_page(error):
  target=url_for('main_sections')
  if session.get('role')=='staff':
   with auth_db() as c:target=staff_home(raw_staff(c,session.get('account'))[0])
- return page('غير مسموح بفتح هذه الصفحة','''<div class="card"><p>هذه الصفحة غير متاحة لهذا الحساب.</p><a class="btn" href="{{target}}">العودة إلى الرئيسية</a></div>''',target=target),403
+ return page('غير مسموح بفتح هذه الصفحة','admin/forbidden_page.html',target=target),403
 
 @app.route('/first-setup',methods=['GET','POST'])
 def first_setup():
@@ -195,7 +195,7 @@ def first_setup():
     c.execute('INSERT OR IGNORE INTO app_users VALUES(?,?,?)',('staff','staff',generate_password_hash(staff)))
     c.commit()
    flash('تم إنشاء حساب المدير والحساب المشترك للموظفين.');return redirect(url_for('login'))
- return page('التأسيس الأول: حسابات SMART','''<div class="card"><p>يتم إنشاء الحسابين مرة واحدة محليًا: المدير (manager)، وحساب الموظفين المشترك (staff). لا تستخدم كلمة مرور مكررة أو ضعيفة.</p>{% if error %}<div class="alert">{{error}}</div>{% endif %}<form method="post" class="fields"><div><label>كلمة مرور المدير</label><input type="password" name="manager" minlength="10" required></div><div><label>كلمة مرور الموظفين المشتركة</label><input type="password" name="staff" minlength="10" required></div><div><button class="btn">إنشاء الحسابين</button></div></form></div>''',error=error)
+ return page('التأسيس الأول: حسابات SMART','admin/first_setup.html',error=error)
 
 def login_accounts():
  """Accounts offered on the login page: the manager, the shared staff account, then custom accounts. Suspended ones are hidden."""
@@ -219,7 +219,7 @@ def login():
   if account and check_password_hash(account['password_hash'],password):
    if account['role'] in ('mills_manager','staff'):
     with auth_db() as c:disabled=(raw_perms(c,username)[1] if account['role']=='mills_manager' else raw_staff(c,username)[1])
-    if disabled:return page('تسجيل الدخول','''<div class="card"><div class="alert">هذا الحساب موقوف. تواصل مع المدير.</div><a class="btn" href="{{url_for('login')}}">رجوع</a></div>''')
+    if disabled:return page('تسجيل الدخول','admin/login_2.html')
    session.clear();session.permanent=True;session['role']=account['role'];session['account']=username;session['pw_version']=hashlib.sha256(account['password_hash'].encode()).hexdigest();session['csrf_token']=secrets.token_urlsafe(32)
    if 'Mobi' in request.headers.get('User-Agent',''):   # phones open the mobile mini version first
     with auth_db() as c:mp=get_perms(c,username,account['role'])
@@ -229,7 +229,7 @@ def login():
     return redirect(url_for('allowances.select') if 'staff_custody' in sp else url_for('main_sections'))
    return redirect(url_for('main_sections'))
   error='اسم المستخدم أو كلمة المرور غير صحيحة.'
- return page('تسجيل الدخول','''<div class="card"><p>المدير: <code>manager</code> · الموظفون: <code>staff</code>. يستخدم الموظفون كلمة مرور مشتركة، ثم يختار كل شخص اسمه.</p>{% if error %}<div class="alert">{{error}}</div>{% endif %}<form method="post" class="fields"><div><label>الحساب</label><select name="username">{% for u,l in accounts %}<option value="{{u}}">{{l}}</option>{% endfor %}</select></div><div><label>كلمة المرور</label><input type="password" name="password" required></div><div><button class="btn">دخول</button></div></form></div>''',error=error,accounts=accounts)
+ return page('تسجيل الدخول','admin/login.html',error=error,accounts=accounts)
 
 @app.route('/logout',methods=['POST'])
 def logout():
@@ -259,7 +259,7 @@ def change_password():
     new_hash=generate_password_hash(new)
     c.execute('UPDATE app_users SET password_hash=? WHERE username=?',(new_hash,username))
     c.commit();session.clear();flash('تم تغيير كلمة السر. سجّل الدخول من جديد.');return redirect(url_for('login'))
- return page('تغيير كلمة السر','''<div class="card"><p>تغيير كلمة سر الحساب الحالي: <strong>{{username}}</strong>. سيتم تسجيل خروج الجلسات القديمة بعد تغييرها.</p>{% if error %}<div class="alert">{{error}}</div>{% endif %}<form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>كلمة السر الحالية</label><input type="password" name="old_password" required></div><div><label>كلمة السر الجديدة</label><input type="password" name="new_password" minlength="10" required></div><div><label>تأكيد كلمة السر الجديدة</label><input type="password" name="confirm_password" minlength="10" required></div><div><button class="btn">تغيير كلمة السر</button></div></form></div>''',username=username,error=error,token=get_csrf())
+ return page('تغيير كلمة السر','admin/change_password.html',username=username,error=error,token=get_csrf())
 
 @app.route('/manager/users',methods=['GET','POST'])
 def manage_users():
@@ -329,12 +329,7 @@ def manage_users():
   users=[]
   for r in c.execute("SELECT username FROM app_users WHERE role='mills_manager' ORDER BY username"):
    p,d=raw_perms(c,r['username']);users.append({'name':r['username'],'perms':p,'disabled':d})
- return page('المستخدمون والصلاحيات','''{% macro boxes(sel,groups=none) %}{% for gname,items in (groups or perm_groups) %}<fieldset style="border:1px solid #d9e2ec;border-radius:8px;margin:6px 0;padding:6px 12px"><legend><b>{{gname}}</b></legend>{% for k,label in items %}<label style="display:block"><input type="checkbox" name="perm_{{k}}" value="1" data-sec="{{k.split('_')[0]}}" {{'data-view="1"'|safe if k.endswith('_view')}} {{'checked' if k in sel}}> {{label}}</label>{% endfor %}</fieldset>{% endfor %}{% endmacro %}
-<div class="card"><p>أنشئ حسابًا وشغّل له الأقسام التي يحتاجها فقط. كل قسم له زر «تشغيل القسم» (الوصول والعرض) وصلاحيات تعديل منفصلة. الأقسام المطفأة تختفي من قوائمه وتُرفض عند فتحها. إعدادات السيرفر والنسخ الاحتياطي وشاشة المستخدمين للمدير فقط.</p>{% if error %}<div class="alert">{{error}}</div>{% endif %}<form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="create"><div><label>اسم المستخدم</label><input name="username" required pattern="[A-Za-z][A-Za-z0-9_.-]{2,29}" autocomplete="off"></div><div><label>كلمة السر (10 أحرف على الأقل)</label><input type="password" name="password" minlength="10" required autocomplete="new-password"></div><div><label>تأكيد كلمة السر</label><input type="password" name="confirm" minlength="10" required autocomplete="new-password"></div><div style="grid-column:1/-1">{{ boxes([]) }}</div><div><button class="btn">إنشاء الحساب</button></div></form></div>
-<div class="card"><h2>المدير <small>(manager)</small></h2><p class="muted">كل الأقسام وكل الصلاحيات، ولا تتغير.</p></div>
-{% if staff %}<div class="card"><h2>الموظفون (حساب مشترك) <small>({{staff.name}}) <span class="{{'negative' if staff.disabled else ''}}">{{'موقوف' if staff.disabled else 'مفعّل'}}</span></small></h2><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="staff_perms"><input type="hidden" name="username" value="{{staff.name}}"><div style="grid-column:1/-1"><fieldset style="border:1px solid #d9e2ec;border-radius:8px;margin:6px 0;padding:6px 12px"><legend><b>{{staff_group[0]}}</b></legend>{% for k,label in staff_group[1] %}<label style="display:block"><input type="checkbox" name="perm_{{k}}" value="1" {{'checked' if k in staff.perms}}> {{label}}</label>{% endfor %}</fieldset></div><div style="grid-column:1/-1"><p class="muted">أقسام إضافية للحساب المشترك (مطفأة افتراضيًا). كل من يعرف كلمة السر المشتركة سيصل إليها:</p>{{ boxes(staff.perms,staff_extra_groups) }}</div><div><button class="btn">حفظ صلاحيات الموظفين</button></div></form><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="staff_password"><input type="hidden" name="username" value="{{staff.name}}"><div><label>كلمة سر جديدة للموظفين</label><input type="password" name="password" minlength="10" required autocomplete="new-password"></div><div><button class="btn secondary">تغيير كلمة السر</button></div></form><form method="post" style="display:inline"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="staff_toggle"><input type="hidden" name="username" value="{{staff.name}}"><button class="btn secondary">{{'تفعيل الحساب' if staff.disabled else 'إيقاف الحساب'}}</button></form></div>{% endif %}
-{% for u in users %}<div class="card"><h2>{{u.name}} <small class="{{'negative' if u.disabled else ''}}">({{'موقوف' if u.disabled else 'مفعّل'}})</small></h2><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="perms"><input type="hidden" name="username" value="{{u.name}}"><div style="grid-column:1/-1">{{ boxes(u.perms) }}</div><div><button class="btn">حفظ الصلاحيات</button></div></form><form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="password"><input type="hidden" name="username" value="{{u.name}}"><div><label>كلمة سر جديدة</label><input type="password" name="password" minlength="10" required autocomplete="new-password"></div><div><button class="btn secondary">تغيير كلمة السر</button></div></form><form method="post" style="display:inline"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="toggle"><input type="hidden" name="username" value="{{u.name}}"><button class="btn secondary">{{'تفعيل الحساب' if u.disabled else 'إيقاف الحساب'}}</button></form> <form method="post" style="display:inline" onsubmit="return confirm('حذف هذا الحساب نهائيًا؟')"><input type="hidden" name="csrf_token" value="{{token}}"><input type="hidden" name="action" value="delete"><input type="hidden" name="username" value="{{u.name}}"><button class="btn secondary">حذف الحساب</button></form></div>{% else %}<div class="card"><p class="muted">لا توجد حسابات بصلاحيات بعد.</p></div>{% endfor %}
-<script>document.querySelectorAll('input[data-view]').forEach(function(v){var f=v.form;function sync(){f.querySelectorAll('input[data-sec="'+v.dataset.sec+'"]').forEach(function(o){if(o!==v){o.disabled=!v.checked;if(!v.checked)o.checked=false}})}v.addEventListener('change',sync);sync()})</script>''',users=users,staff=staff,staff_group=STAFF_GROUP,staff_extra_groups=STAFF_EXTRA_GROUPS,perm_groups=PERM_GROUPS,error=error,token=get_csrf())
+ return page('المستخدمون والصلاحيات','admin/manage_users.html',users=users,staff=staff,staff_group=STAFF_GROUP,staff_extra_groups=STAFF_EXTRA_GROUPS,perm_groups=PERM_GROUPS,error=error,token=get_csrf())
 
 @app.route('/manager/server-settings',methods=['GET','POST'])
 def server_settings():
@@ -352,7 +347,7 @@ def server_settings():
    tmp=CONFIG.with_suffix('.tmp');tmp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf8');tmp.replace(CONFIG)
    flash('تم حفظ عنوان السيرفر. إعادة تشغيل خدمة SMART مطلوبة لتفعيل تغيير المنفذ. ويجب تحديث عنوان الاتصال على أجهزة العملاء.')
    return redirect(url_for('server_settings'))
- return page('إعدادات السيرفر والنسخ الاحتياطي','''<div class="card"><p>البرنامج يعمل على السيرفر فقط، وقاعدة <code>smart.db</code> لا تُنسخ إلى أجهزة العملاء. عنوان الاتصال الحالي: <code>http://{{cfg.public_ip}}:{{cfg.port}}</code></p>{% if error %}<div class="alert">{{error}}</div>{% endif %}<form method="post" class="fields"><input type="hidden" name="csrf_token" value="{{token}}"><div><label>عنوان IP السيرفر (للاتصال من العملاء)</label><input name="public_ip" value="{{cfg.public_ip}}" required></div><div><label>المنفذ Port</label><input name="port" type="number" min="1024" max="65535" value="{{cfg.port}}" required></div><div><button class="btn">حفظ إعدادات الاتصال</button></div></form><p class="muted">لا يغير هذا الإعداد IP كارت الشبكة في Windows. ثبّت العنوان في Windows أو الراوتر أولًا. تغيير المنفذ يتطلب إعادة تشغيل السيرفر وضبط Windows Firewall.</p></div><div class="card"><h2>النسخ الاحتياطي عند الطلب</h2><p>حمّل نسخة SQLite سليمة من قاعدة <code>smart.db</code> إلى جهازك عبر المتصفح.</p><form action="{{url_for('download_backup')}}" method="post"><input type="hidden" name="csrf_token" value="{{token}}"><button class="btn">إنشاء وتنزيل نسخة احتياطية</button></form></div>''',cfg=cfg,error=error,token=get_csrf())
+ return page('إعدادات السيرفر والنسخ الاحتياطي','admin/server_settings.html',cfg=cfg,error=error,token=get_csrf())
 
 @app.route('/manager/download-backup',methods=['POST'])
 def download_backup():

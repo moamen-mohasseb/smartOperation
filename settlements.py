@@ -5,7 +5,7 @@ import io
 import sqlite3
 from datetime import date, timedelta
 
-from flask import Blueprint, abort, flash, g, redirect, render_template_string, request, send_file, session, url_for
+from flask import Blueprint, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 
 from acl import manager_like
 from cash_routes import MONTHS, fmoney
@@ -235,8 +235,8 @@ def month_redirect(year: int, month: int):
 
 
 def settle_form_html(cur, today, action=None, day=None, entry_id=None):
-    return render_template_string(
-        '''<form method="post" action="{{action}}" class="fields" {% if confirm_js %}onsubmit="return confirm('تأكيد تسوية العهدة بالتاريخ المحدد؟')"{% endif %}><input type="hidden" name="csrf" value="{{token}}"><div><label>تاريخ التسوية</label><input type="date" name="settle_date" value="{{day}}" max="{{today}}" required onchange="var d=new Date(this.value);if(!isNaN(d)){document.getElementById('lm').value=d.getMonth()+1;document.getElementById('ly').value=d.getFullYear()}"></div><div><label>تسوية شهر</label><select name="label_month" id="lm">{% for i,n in months %}<option value="{{i}}" {{'selected' if i==cur.number}}>{{n}}</option>{% endfor %}</select></div><div><label>السنة</label><input type="number" name="label_year" id="ly" min="2000" max="2100" value="{{cur.year}}" required></div><div><label>ملاحظة</label><input name="note" maxlength="300"></div><div><label><input type="checkbox" name="confirm_pending" value="1"> تأكيد التسوية رغم وجود مصروفات معلقة للموظفين</label></div><div><button class="btn">{{button}}</button></div></form>''',
+    return render_template(
+        'settlements/settle_form_html.html',
         action=action or url_for("settlements.settle"),
         day=day or today.isoformat(),
         today=today.isoformat(),
@@ -251,8 +251,8 @@ def settle_form_html(cur, today, action=None, day=None, entry_id=None):
 def base_form_html(base):
     with _container().uow_factory() as uow:
         months = uow.cash.list_months()
-    return render_template_string(
-        '''<form method="post" action="{{url_for('settlements.base')}}" class="fields"><input type="hidden" name="csrf" value="{{token}}"><div><label>أول تاريخ في الكشف</label><input type="date" name="start_date" value="{{b.start_date if b else '2026-10-25'}}" required></div><div><label>رصيد أول المدة قبل هذا التاريخ</label><input type="number" step="0.01" name="opening" value="{{b.opening if b else ''}}" required></div><div><label>أقدم شهر كشف يُعتمد عليه</label><select name="first_month_id">{% for m in months %}<option value="{{m.id}}" {{'selected' if b and m.id==b.first_month_id}}>{{m.month}}/{{m.year}}</option>{% endfor %}</select></div><div><button class="btn secondary">حفظ الضبط وإعادة حساب الأرصدة المحفوظة</button></div></form><p class="muted">الحركات المستوردة من كشوف أقدم من الشهر المحدد تبقى في قاعدة البيانات لكنها لا تدخل أي فترة، لأن تواريخها القديمة غير موثوقة.</p>''',
+    return render_template(
+        'settlements/base_form_html.html',
         b=base,
         months=months,
         token=token(),
@@ -274,20 +274,14 @@ def home():
     if not chain:
         return page(
             "كشف فترات التسوية",
-            '''<div class="card"><p>لم يُضبط بدء الكشف بعد.</p>{% if can_edit %}{{base_form|safe}}{% else %}<p class="muted">يرجى التواصل مع المدير لإعداد بداية الكشف.</p>{% endif %}</div>''',
+            'settlements/home_2.html',
             base_form=base_form_html(None),
             can_edit=can_edit,
         )
     cur = chain[-1]
     return page(
         "التسويات",
-        '''<div class="card"><div class="actions noprint"><a class="btn" href="{{url_for('settlements.current')}}">الفترة الحالية رقم {{cur.number}}</a>{% if can_cash_edit %}<a class="btn" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<a class="btn secondary" href="{{url_for('settlements.current_export')}}">تصدير الفترة الحالية Excel</a>{% if can_edit %}<a class="btn secondary" href="{{url_for('settlements.mark')}}">تحديد مصروف تسوية سابقة</a>{% if can_cash_edit %}<a class="btn secondary" href="{{url_for('cash.import_page')}}">استيراد Excel</a>{% endif %}{% endif %}<button class="btn secondary" onclick="window.print()">طباعة</button></div>
- <p class="muted">اختر أي تسوية سابقة أو الفترة الحالية لعرض تفاصيلها. {% if can_edit %}يمكنك إدارة التسويات من أدوات الإدارة أدناه.{% else %}هذا القسم متاح للموظفين للعرض فقط دون أي صلاحيات تعديل.{% endif %}</p>
- <div class="tablewrap"><table><thead><tr><th>الفترة</th><th>الحالة</th><th>من</th><th>إلى</th><th>رصيد أول المدة</th><th>الوارد</th><th>المنصرف من الخزينة</th><th>مصروفات المدير</th><th>مصروفات الموظفين</th><th>إجمالي المصروفات الفعلية</th><th>رصيد آخر المدة</th><th>العهد المسلّمة</th><th>المتبقي لدى الموظفين</th><th></th></tr></thead><tbody>{% for p in chain %}<tr><td><b>{{'تسوية' if p.closed else 'الفترة الحالية'}} رقم {{p.number}}</b><br><small class="muted">{{p.label}}</small></td><td>{{'مغلقة' if p.closed else 'جارية'}}</td><td>{{p.start}}</td><td>{{p.end or 'حتى الآن'}}</td><td>{{money(p.opening)}}</td><td>{{money(p.cash_in)}}</td><td>{{money(p.cash_out)}}</td><td>{{money(p.manager_out)}}</td><td>{{money(p.staff_spent)}}</td><td><b>{{money(p.actual_expenses)}}</b></td><td><b>{{money(p.closing)}}</b></td><td>{{money(p.custody_out)}}</td><td>{{money(p.staff_remaining)}}</td><td><a class="btn secondary" href="{{url_for('settlements.detail',sid=p.id) if p.closed else url_for('settlements.current')}}">عرض</a></td></tr>{% endfor %}</tbody></table></div></div>
- <div class="card"><h2>ملخص الفترة الحالية رقم {{cur.number}}</h2><div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(cur.opening)}}</b></div><div class="stat"><span>الوارد</span><b>{{money(cur.cash_in)}}</b></div><div class="stat"><span>رصيد الخزينة الحالي</span><b class="{{'negative' if cur.closing<0 else ''}}">{{money(cur.closing)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(cur.actual_expenses)}}</b></div></div></div>
- <div class="card"><h2>قسم المصروفات — المدير والموظفون (بدون العهدة)</h2><div class="grid"><div class="stat"><span>مصروفات المدير</span><b>{{money(cur.manager_out)}}</b></div><div class="stat"><span>مصروفات الموظفين الفعلية (معتمد + معلق)</span><b>{{money(cur.staff_spent)}}</b></div><div class="stat"><span>إجمالي المصروفات الفعلية</span><b>{{money(cur.actual_expenses)}}</b></div></div><p class="muted">لا تُضاف العهد المسلّمة إلى المصروفات الفعلية مرة ثانية؛ يُحتسب ما أنفقه الموظفون فقط، دون المصروفات المرفوضة.</p></div>
- <div class="card"><h2>قسم العهد — العهد المسلّمة والمتبقي لدى الموظفين</h2><div class="grid"><div class="stat"><span>إجمالي العهد المسلّمة</span><b>{{money(cur.custody_out)}}</b></div><div class="stat"><span>المتبقي لدى الموظفين</span><b>{{money(cur.staff_remaining)}}</b></div></div><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>العهد المسلّمة</th><th>المصروف</th><th>المرتجع</th><th>المتبقي لدى الموظف</th></tr></thead><tbody>{% for b in cur.staff.balances %}<tr><td>{{b.name}}</td><td>{{egp(b.handed)}}</td><td>{{egp(b.spent)}}</td><td>{{egp(b.returned)}}</td><td><b>{{egp(b.remaining)}}</b></td></tr>{% else %}<tr><td colspan="5">لا توجد عهد مسجلة.</td></tr>{% endfor %}</tbody></table></div></div>
- {% if can_edit %}<div class="card noprint"><h2>إدارة التسوية الحالية</h2>{{settle_html|safe}}</div><div class="card noprint"><h2>ضبط بداية الكشف</h2>{{base_form|safe}}</div>{% endif %}''',
+        'settlements/home.html',
         chain=chain,
         cur=cur,
         today=today,
@@ -379,8 +373,7 @@ def mark():
         marked = uow.settlements.marked_cash_entry_ids()
     return page(
         "تحديد مصروف التسوية",
-        '''<div class="card"><p>اختر المصروف الذي تمت عنده تسوية العهدة. تاريخ هذا المصروف الفعلي هو تاريخ التسوية، وكل ما بعده حتى التسوية التالية يقع تحت التسوية التالية.</p><form method="get" class="fields noprint"><div><label>من تاريخ</label><input type="date" name="from" value="{{d_from}}"></div><div><label>إلى تاريخ</label><input type="date" name="to" value="{{d_to}}"></div><div><label>بحث (بيان / مستفيد / تصنيف)</label><input name="q" value="{{q}}"></div><div><button class="btn">عرض</button> <a class="btn secondary" href="{{url_for('settlements.home')}}">رجوع</a></div></form></div>
- <div class="card"><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>رقم الإذن</th><th>البيان</th><th>التصنيف</th><th>المستفيد</th><th>المنصرف</th><th></th></tr></thead><tbody>{% for e in entries %}<tr><td>{{e.entry_date}}</td><td>{{e.voucher}}</td><td>{{e.description}}</td><td>{{e.category}}</td><td>{{e.payee}}</td><td>{{money(e.cash_out)}}</td><td>{% if e.id in marked %}<b>نقطة تسوية</b>{% else %}<a class="btn secondary" href="{{url_for('settlements.mark_confirm',entry_id=e.id)}}">اختيار</a>{% endif %}</td></tr>{% else %}<tr><td colspan="7">لا توجد مصروفات في هذه المدة.</td></tr>{% endfor %}</tbody></table></div></div>''',
+        'settlements/mark.html',
         entries=entries,
         marked=marked,
         d_from=d_from,
@@ -442,9 +435,7 @@ def mark_confirm(entry_id: int):
     y, m = int(day[:4]), int(day[5:7])
     return page(
         "تأكيد نقطة التسوية",
-        '''<div class="card"><h2>المصروف المختار</h2><p>{{e.entry_date}} — {{e.description}} — {{money(e.cash_out)}} {% if e.payee %}— {{e.payee}}{% endif %}</p>{% if e.warning %}<div class="alert">{{e.warning}} — تأكد من التاريخ أدناه.</div>{% endif %}</div>
- <div class="card"><h2>الفترة التي ستُقفل بهذه التسوية</h2><p class="muted">من {{('بعد '+prev) if prev else 'بداية الكشف'}} إلى {{day}} (شاملة)</p><div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(opening)}}</b></div><div class="stat"><span>الوارد</span><b>{{money(t.cash_in)}}</b></div><div class="stat"><span>المنصرف</span><b>{{money(t.cash_out)}}</b></div><div class="stat"><span>رصيد آخر المدة</span><b>{{money(opening+t.cash_in-t.cash_out)}}</b></div></div></div>
- <div class="card">{{form|safe}}<p><a class="btn secondary" href="{{url_for('settlements.mark')}}">رجوع</a></p></div>''',
+        'settlements/mark_confirm.html',
         e=e,
         day=day,
         prev=prev,
@@ -478,14 +469,7 @@ def render_period(p, export_url):
     can_cash_edit = "cash_edit" in perms
     return page(
         title,
-        '''<div class="card"><h2>{{heading}}</h2><p class="muted">من {{p.start}} إلى {{p.end or 'اليوم (فترة مفتوحة)'}}{% if p.closed %} — مغلقة{% else %} — جارية{% endif %}</p><div class="actions noprint"><a class="btn secondary" href="{{url_for('settlements.home')}}">كل الفترات</a><a class="btn" href="{{export_url}}">تصدير Excel</a>{% if can_cash_edit %}<a class="btn secondary" href="{{url_for('cash.daily_entry',year=today.year,month=today.month)}}">+ إدخال حركة</a>{% endif %}<button class="btn secondary" onclick="window.print()">طباعة</button>{% if p.closed and can_edit %}<form method="post" action="{{url_for('settlements.delete',sid=p.id)}}" style="display:inline" onsubmit="return confirm('حذف نقطة التسوية فقط؟ لا تتغير حركات الخزينة، وتُعاد أرصدة الفترات التالية.')"><input type="hidden" name="csrf" value="{{token}}"><button class="btn secondary">حذف التسوية</button></form>{% endif %}</div></div>
- {% if p.drift %}<div class="alert">تغيّرت حركات الخزينة بعد حفظ هذه التسوية: الرصيد المحفوظ {{money(p.closing)}} والمحسوب الآن {{money(p.live_closing)}}. لم يُعدَّل أي رصيد محفوظ.</div>{% endif %}
- <div class="grid"><div class="stat"><span>رصيد أول المدة</span><b>{{money(p.opening)}}</b></div><div class="stat"><span>إجمالي الوارد</span><b>{{money(p.cash_in)}}</b></div><div class="stat"><span>إجمالي المنصرف</span><b>{{money(p.cash_out)}}</b></div><div class="stat"><span>رصيد آخر المدة</span><b class="{{'negative' if p.closing<0 else ''}}">{{money(p.closing)}}</b></div></div>
- <div class="card"><p>المنصرف = مصروفات المدير <b>{{money(p.manager_out)}}</b> + عهد مسلّمة للموظفين <b>{{money(p.custody_out)}}</b>. ما أنفقه الموظفون فعليًا من العهد يظهر أدناه منفصلًا ولا يُحتسب مرة ثانية في المنصرف.</p></div>
- <div class="card"><h2>حركات الفترة ({{rows|length}})</h2><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>رقم الإذن</th><th>البيان</th><th>البند</th><th>المستلم</th><th>الجهة</th><th>وارد</th><th>منصرف</th><th>الرصيد</th><th class="noprint"></th></tr></thead><tbody><tr><td colspan="8">رصيد أول المدة</td><td>{{money(p.opening)}}</td><td class="noprint"></td></tr>{% for e,b in rows %}<tr><td>{{e.entry_date}}</td><td>{{e.voucher}}</td><td>{{e.description}}</td><td>{{e.category}}</td><td>{{e.payee or '—'}}</td><td>{{'موظف (عهدة)' if (e.id in linked or e.category=='عهدة') else ('—' if not e.cash_out else 'المدير')}}</td><td>{{money(e.cash_in) if e.cash_in else '—'}}</td><td>{{money(e.cash_out) if e.cash_out else '—'}}</td><td class="{{'negative' if b<0 else ''}}">{{money(b)}}</td><td class="noprint"><a href="{{url_for('cash.detail_page',entry_id=e.id)}}">تفاصيل</a>{% if can_cash_edit %} · <a href="{{url_for('cash.edit_page',entry_id=e.id)}}">تعديل</a>{% endif %}</td></tr>{% else %}<tr><td colspan="10">لا توجد حركات في هذه الفترة.</td></tr>{% endfor %}</tbody></table></div></div>
- <div class="card"><h2>مصروفات الموظفين الفعلية (منفصلة عن مصروفات المدير)</h2><div class="grid"><div class="stat"><span>معتمد</span><b>{{egp(s.totals.approved)}}</b></div><div class="stat"><span>معلق</span><b>{{egp(s.totals.pending)}}</b></div><div class="stat"><span>مرفوض</span><b>{{egp(s.totals.rejected)}}</b></div><div class="stat"><span>مرتجع</span><b>{{egp(s.totals.returned)}}</b></div></div><p class="muted">الأجزاء المسجلة على أكثر من عهدة للعملية نفسها تظهر مجمعة في صف واحد.</p><div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>المستفيد</th><th>البند</th><th>البيان</th><th>المبلغ</th><th>الحالة</th>{% if is_manager %}<th class="noprint">تعديل التاريخ</th>{% endif %}</tr></thead><tbody>{% for x in grouped_spending %}<tr><td>{{x.spend_date}}</td><td>{{x.employee}}</td><td>{{x.payee}}</td><td>{{x.category}}</td><td>{{x.description}}</td><td>{{egp(x.amount_cents)}}{% if x.parts|length > 1 %}<br><small class="muted">{% for part in x.parts %}{{egp(part)}}{{ ' + ' if not loop.last else '' }}{% endfor %}</small>{% endif %}</td><td>{{status[x.status]}}</td>{% if is_manager %}<td class="noprint"><details><summary class="btn secondary">تحديث التاريخ</summary><form method="post" action="{{url_for('settlements.update_spending_date',spend_id=x.id)}}"><input type="hidden" name="csrf" value="{{token}}"><input type="hidden" name="spend_ids" value="{{x.ids|join(',')}}"><input type="hidden" name="return_sid" value="{{p.id if p.closed else ''}}"><input type="date" name="spend_date" value="{{x.spend_date}}" required><button class="btn">حفظ التاريخ</button></form></details></td>{% endif %}</tr>{% else %}<tr><td colspan="{{8 if is_manager else 7}}">لا توجد.</td></tr>{% endfor %}</tbody></table></div></div>
- <div class="card"><h2>رصيد العهدة لكل موظف حتى نهاية الفترة</h2><div class="tablewrap"><table><thead><tr><th>الموظف</th><th>المسلّم</th><th>المصروف</th><th>المرتجع</th><th>المتبقي</th></tr></thead><tbody>{% for b in s.balances %}<tr><td>{{b.name}}</td><td>{{egp(b.handed)}}</td><td>{{egp(b.spent)}}</td><td>{{egp(b.returned)}}</td><td><b>{{egp(b.remaining)}}</b></td></tr>{% else %}<tr><td colspan="5">لا توجد عهد.</td></tr>{% endfor %}</tbody></table></div></div>
- {% if not p.closed and can_edit %}<div class="card noprint"><h2>تسوية العهدة</h2>{{settle_html|safe}}</div>{% endif %}''',
+        'settlements/render_period.html',
         p=p,
         heading=title,
         rows=rows,
