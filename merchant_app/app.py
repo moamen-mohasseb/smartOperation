@@ -946,6 +946,16 @@ def delete_batch(bid):
         flash("يمكن حذف ملفات العمليات فقط", "err")
     return redirect(url_for("batches"))
 
+def create_merchant_app(secret_key: str | None = None, template_dir: str | None = None):
+    """Factory wrapper for mounting the Merchant sub-app inside unified_server."""
+    from jinja2 import FileSystemLoader
+    tpl = template_dir or os.path.join(BASE, "templates")
+    app.template_folder = tpl
+    app.jinja_loader = FileSystemLoader(tpl)
+    if secret_key:
+        app.secret_key = secret_key
+    return app
+
 init_db()
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5001, debug=False)

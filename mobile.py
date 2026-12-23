@@ -11,6 +11,8 @@ import calendar,re,sqlite3
 from datetime import date
 from flask import Blueprint,request,session,redirect,url_for,abort,render_template_string,jsonify
 from markupsafe import Markup,escape
+from smart.domain.mobile.rules import TABS, compute_outflow_split, month_nav, normalize_month, tabs_for
+from smart.infrastructure.db.sqlite_uow import open_sqlite
 
 bp=Blueprint('mobile',__name__,url_prefix='/m')
 LUXOR='الأقصر'
@@ -26,17 +28,7 @@ def egp(cents):return f'{(cents or 0)/100:,.2f}'
 def money(v):return f'{float(v or 0):,.2f}'
 def num(v):return f'{int(v or 0):,}'
 
-TABS=(('treasury','الخزينة','🏦'),('mills','مطاحن الأقصر','🌾'),('ops','عمليات الأقصر','🧾'))
-
-def tabs_for(role,perms):
- """Tabs this account may open (same rules as the full program)."""
- out=[]
- if role=='manager':return [t for t in TABS]
- if 'cash_view' in perms:out.append('treasury')
- if ('staff_mills' in perms) if role=='staff' else ('mills_view' in perms):out.append('mills')
- if 'merchants_view' in perms:out.append('ops')
- return [t for t in TABS if t[0] in out]
-
+TABS=TABS
 def allowed_tabs():
  role=session.get('role');perms=CTX['perms']()
  return tabs_for(role,perms),role,perms
@@ -62,12 +54,13 @@ main{padding:12px;max-width:640px;margin:0 auto}.sub{color:var(--mut);font-size:
 nav.tabs{position:fixed;inset:auto 0 0 0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:6}nav.tabs a{flex:1;text-align:center;padding:8px 2px 7px;text-decoration:none;color:var(--mut);font-size:11px}nav.tabs a i{display:block;font-style:normal;font-size:20px}nav.tabs a.on{color:var(--brand);font-weight:700}
 .foot{text-align:center;color:var(--mut);font-size:12px;margin:14px 0}.foot form{display:inline}.foot button,.foot a{background:none;border:0;color:var(--brand);font:inherit;text-decoration:underline;padding:0 6px}
 </style></head><body><header><h1>{{title}}</h1><a href="{{request.full_path}}" aria-label="تحديث">⟳</a></header><main>'''
-SHELL_TAIL='''<div class="foot">{{user}} · <a href="/">النسخة الكاملة</a> · <form method="post" action="/logout"><button>خروج</button></form><br>آخر تحديث {{now}}</div></main>{% if tabs|length>1 %}<nav class="tabs">{% for k,l,i in tabs %}<a class="{{'on' if k==active}}" href="{{url_for('mobile.'+k)}}"><i>{{i}}</i>{{l}}</a>{% endfor %}</nav>{% endif %}<script>setTimeout(function(){location.reload()},300000)</script></body></html>'''
+SHELL_TAIL='''<div class="foot">{{user}} · <a href="/">النسخة الكاملة</a> · <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button>خروج</button></form><br>آخر تحديث {{now}}</div></main>{% if tabs|length>1 %}<nav class="tabs">{% for k,l,i in tabs %}<a class="{{'on' if k==active}}" href="{{url_for('mobile.'+k)}}"><i>{{i}}</i>{{l}}</a>{% endfor %}</nav>{% endif %}<script>setTimeout(function(){location.reload()},300000)</script></body></html>'''
 
 def render(title,active,body,**ctx):
  tabs,role,perms=allowed_tabs()
  from datetime import datetime
- return render_template_string(SHELL_HEAD+body+SHELL_TAIL,title=title,active=active,tabs=tabs,user=session.get('account',''),now=datetime.now().strftime('%H:%M'),egp=egp,money=money,num=num,ds=ds,**ctx)
+ from smart.interfaces.web.csrf import get_csrf_token
+ return render_template_string(SHELL_HEAD+body+SHELL_TAIL,title=title,active=active,tabs=tabs,user=session.get('account',''),now=datetime.now().strftime('%H:%M'),egp=egp,money=money,num=num,ds=ds,csrf_token=get_csrf_token('csrf_token'),**ctx)
 
 def need(tab):
  tabs,role,perms=allowed_tabs()
@@ -75,7 +68,7 @@ def need(tab):
  return role,perms
 
 def dbc():
- c=sqlite3.connect(CTX['db'],timeout=15);c.row_factory=sqlite3.Row;return c
+ return open_sqlite(CTX['db'],timeout_seconds=15)
 
 # ---------------------------------------------------------------- pages
 @bp.route('/')
@@ -101,8 +94,7 @@ def treasury():
  cur=chain[-1];closed=[p for p in chain if p['closed']]
  expenses=[e for e in reversed(cur['entries']) if e['cash_out']>0]
  total_out=cur['cash_out'] or 0
- split={'manager':round(100*cur['manager_out']/total_out) if total_out else 0}
- split['custody']=100-split['manager'] if total_out else 0
+ split=compute_outflow_split(total_out,cur['manager_out'])
  cats={}
  for e in expenses:cats[e['category'] or 'غير مصنف']=cats.get(e['category'] or 'غير مصنف',0)+e['cash_out']
  top_cats=sorted(cats.items(),key=lambda kv:-kv[1])[:5]
@@ -130,8 +122,7 @@ def month_nav(month):
  return prev,nxt
 
 def pick_month():
- m=request.args.get('month','')
- return m if re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',m) else date.today().strftime('%Y-%m')
+ return normalize_month(request.args.get('month',''),date.today().strftime('%Y-%m'))
 
 @bp.route('/mills')
 def mills():

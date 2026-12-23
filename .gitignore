@@ -1,3 +1,7 @@
 __pycache__/
 smart.db
+smart.db-shm
+smart.db-wal
+.smart_secret
+*.bak
 a.py

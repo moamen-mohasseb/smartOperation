@@ -1,6 +1,14 @@
 """SMART unified: distinct DBs and route namespaces; login shared by modules."""
 import os,sqlite3,secrets,json,ipaddress,io,time,hmac,hashlib,re
-from sections import PERM_GROUPS,PERM_KEYS,perm_section,nav_payload,visible_sections,authorize,readonly_section,STAFF_GROUP,STAFF_KEYS,STAFF_ENDPOINTS,STAFF_EXTRA_GROUPS,STAFF_EXTRA_KEYS
+from smart.config import AppConfig
+from smart.domain.auth.policies import (
+    PERM_GROUPS,PERM_KEYS,perm_section,nav_payload,visible_sections,authorize,readonly_section,
+    STAFF_GROUP,STAFF_KEYS,STAFF_ENDPOINTS,STAFF_EXTRA_GROUPS,STAFF_EXTRA_KEYS,
+)
+from smart.domain.auth.rules import (
+    USERNAME_RE,pack_permissions,staff_home_target,
+)
+from smart.infrastructure.db.auth_repo import SQLiteAuthRepo,ensure_auth_schema
 from datetime import timedelta
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,26 +24,16 @@ ROOT=Path(__file__).resolve().parent
 if not (ROOT/'smart.db').is_file():
  raise RuntimeError('smart.db is missing; place verified merged database beside app.py before starting')
 os.environ['MILLS_DB']=str(ROOT/'smart.db')
-CONFIG=ROOT/'network_settings.json'
+_CFG=AppConfig.from_root(ROOT)
+CONFIG=_CFG.network_config_path
 def load_settings():
- try:
-  data=json.loads(CONFIG.read_text(encoding='utf8'))
- except (OSError,ValueError):data={}
- return {'host':data.get('host','0.0.0.0'),'port':data.get('port',5055),'public_ip':data.get('public_ip','127.0.0.1')}
+ s=AppConfig.from_root(ROOT).server
+ return {'host':s.host,'port':s.port,'public_ip':s.public_ip}
 
-sys.path.insert(0,str(ROOT/'mills_app'))
-import importlib.util
-spec=importlib.util.spec_from_file_location('mills_module',str(ROOT/'mills_app'/'app.py'))
-mills=importlib.util.module_from_spec(spec);spec.loader.exec_module(mills)
-mills.app.template_folder=str(ROOT / 'mills_app' / 'templates')
-# Explicit loader: template_folder alone can leave a cached Jinja loader pointed at the wrong folder.
-from jinja2 import FileSystemLoader
-mills.app.jinja_loader = FileSystemLoader(str(ROOT / 'mills_app' / 'templates'))
-mills.app.static_folder=str(ROOT / 'mills_app' / 'static')
-# SMART_MERCHANTS_V1: merchant onboarding & operations system, same smart.db (tables mch_*), own mount point.
-mspec=importlib.util.spec_from_file_location('merchant_module',str(ROOT/'merchant_app'/'app.py'))
-merchant=importlib.util.module_from_spec(mspec);mspec.loader.exec_module(merchant)
-merchant.app.jinja_loader=FileSystemLoader(str(ROOT/'merchant_app'/'templates'))
+from mills_app import app as mills
+mills.create_mills_app(str(ROOT/'mills_app'/'templates'),str(ROOT/'mills_app'/'static'))
+from merchant_app import app as merchant
+merchant.create_merchant_app(template_dir=str(ROOT/'merchant_app'/'templates'))
 
 secretfile=ROOT/'.smart_secret'
 if not secretfile.exists():
@@ -54,12 +52,16 @@ app.register_blueprint(mobile_app.bp)
 from staff_requests import bp as staff_requests_bp, setup as staff_requests_setup
 app.register_blueprint(staff_requests_bp);staff_requests_setup(DB,page)
 
+from smart.infrastructure.db.sqlite_uow import open_sqlite
+from smart.infrastructure.storage.sqlite_backup import cleanup_backup_dir, create_verified_backup
+from smart.interfaces.web.csrf import get_csrf_token, require_csrf_token
+from smart.interfaces.web.subapp_auth import ProtectedSubApp
+
 @contextmanager
 def auth_db():
- c=sqlite3.connect(DB,timeout=30);c.row_factory=sqlite3.Row
+ c=open_sqlite(DB,timeout_seconds=30)
  try:
-  c.execute('CREATE TABLE IF NOT EXISTS app_users(username TEXT PRIMARY KEY,role TEXT NOT NULL,password_hash TEXT NOT NULL)')
-  c.execute('CREATE TABLE IF NOT EXISTS user_permissions(username TEXT PRIMARY KEY,perms TEXT NOT NULL DEFAULT \'\')')
+  ensure_auth_schema(c)
   c.commit()
   yield c
   c.commit()
@@ -68,52 +70,32 @@ def auth_db():
  finally:c.close()
 
 def has_users():
- with auth_db() as c:return c.execute('SELECT COUNT(*) n FROM app_users').fetchone()['n']>=2
+ with auth_db() as c:return SQLiteAuthRepo(c).has_users()
 
 # SMART_SECTIONS_V1: every section can be switched on/off per custom account (role 'mills_manager' is kept
 # in the database for compatibility and now simply means "account with chosen section permissions").
-USERNAME_RE=re.compile(r'^[A-Za-z][A-Za-z0-9_.-]{2,29}$')
 def raw_perms(c,username):
  """(permissions, disabled) exactly as stored; accounts created before the sections screen keep mills access."""
- row=c.execute('SELECT perms FROM user_permissions WHERE username=?',(username,)).fetchone()
- stored=[p for p in ((row['perms'] if row else '') or '').split(',') if p]
- perms={p for p in stored if p in PERM_KEYS}
- if 'no_mills' not in stored:perms.add('mills_view')
- return perms,('disabled' in stored)
+ return SQLiteAuthRepo(c).get_raw_user_perms(username)
 
 def raw_staff(c,username):
  """(enabled staff screens, disabled) for the shared staff account; no row means everything on (old behaviour)."""
- row=c.execute('SELECT perms FROM user_permissions WHERE username=?',(username,)).fetchone()
- if not row:return set(STAFF_KEYS),False
- stored=[p for p in (row['perms'] or '').split(',') if p]
- return {p for p in stored if p in STAFF_KEYS or p in STAFF_EXTRA_KEYS},('disabled' in stored)
+ return SQLiteAuthRepo(c).get_raw_staff_perms(username)
 
 def staff_home(sp):
- if 'staff_custody' in sp:return url_for('allowances.home')
- if 'staff_requests' in sp:return url_for('staff_requests.my_requests')
- if 'staff_treasury' in sp:return url_for('staff_requests.home')
- if 'staff_mills' in sp:return '/mills-analytics/'
- for s_ in visible_sections(sp):return s_['url']
- return url_for('change_password')
+ kind,target=staff_home_target(sp)
+ return url_for(target) if kind=='endpoint' else target
 
 def get_perms(c,username,role):
- if role=='staff':
-  sp,disabled=raw_staff(c,username);return set() if disabled else sp
- if role=='manager':return set(PERM_KEYS)
- if role!='mills_manager':return set()
- perms,disabled=raw_perms(c,username)
- return set() if disabled else perms
+ perms,_=SQLiteAuthRepo(c).effective_perms(username,role)
+ return perms
 
 def pack_perms(form):
- on={k for k in PERM_KEYS if form.get('perm_'+k)}
- if not any(k.endswith('_view') for k in on):return [],'شغّل قسمًا واحدًا على الأقل.'
- for k in on:
-  if perm_section(k)+'_view' not in on:return [],'صلاحيات التعديل والإضافة والحذف تتطلب تشغيل القسم نفسه.'
- stored=[k for k in PERM_KEYS if k in on and k!='mills_view']
- if 'mills_view' not in on:stored.append('no_mills')
- return stored,''
+ return pack_permissions(form)
 
 def current_perms():
+ if hasattr(g,'_auth_perms'):
+  return set(g._auth_perms)
  role=session.get('role')
  if role=='manager':return set(PERM_KEYS)
  if role in ('mills_manager','staff') and session.get('account'):
@@ -124,14 +106,17 @@ mobile_app.setup(mills,settlements_module,DB,current_perms)
 
 @app.context_processor
 def nav_context():
- role=session.get('role');perms=set()
+ role=session.get('role');perms=set();staff_perms=set()
  if role=='manager':perms=set(PERM_KEYS)
  elif role=='mills_manager' and session.get('account'):
-  with auth_db() as c:perms=get_perms(c,session['account'],'mills_manager')
+  if hasattr(g,'_auth_perms'):perms=set(g._auth_perms)
+  else:
+   with auth_db() as c:perms=get_perms(c,session['account'],'mills_manager')
  ro=readonly_section(request.endpoint,perms) if role=='mills_manager' else None
- staff_perms=set()
  if role=='staff' and session.get('account'):
-  with auth_db() as c:staff_perms=get_perms(c,session['account'],'staff')
+  if hasattr(g,'_staff_perms'):staff_perms=set(g._staff_perms)
+  else:
+   with auth_db() as c:staff_perms=get_perms(c,session['account'],'staff')
  staff_extra={k for k in staff_perms if k in STAFF_EXTRA_KEYS}
  if role=='staff' and request.endpoint not in STAFF_ENDPOINTS:
   ro=readonly_section(request.endpoint,staff_extra)
@@ -144,39 +129,49 @@ def auth_guard():
  if request.endpoint in ('login','first_setup','logout','logo_file','static','mobile.manifest'):return
  if not has_users():return redirect(url_for('first_setup'))
  if not session.get('role'):return redirect(url_for('login'))
- if session.get('account'):
+ role=session.get('role');username=session.get('account')
+ # Single DB snapshot per request — reused by nav_context() and current_perms().
+ if username:
   with auth_db() as c:
-   current=c.execute('SELECT role,password_hash FROM app_users WHERE username=?',(session['account'],)).fetchone()
-  if not current or current['role']!=session.get('role') or not hmac.compare_digest(session.get('pw_version',''),hashlib.sha256(current['password_hash'].encode()).hexdigest()):
+   snap=SQLiteAuthRepo(c).load_auth_snapshot(username,role)
+  current=snap['account']
+  if not current or current['role']!=role or not hmac.compare_digest(session.get('pw_version',''),hashlib.sha256(current['password_hash'].encode()).hexdigest()):
    session.clear();return redirect(url_for('login'))
- if session.get('role')=='manager':
+  if role in ('mills_manager','staff') and snap['disabled']:
+   session.clear();return redirect(url_for('login'))
+  loaded_perms=snap['perms']
+ else:
+  loaded_perms=set(PERM_KEYS) if role=='manager' else set()
+
+ if role=='manager':
+  g._auth_perms=set(PERM_KEYS)
   g.section_perms=set(PERM_KEYS)
- if session.get('role')=='mills_manager':
-  with auth_db() as c:perms,disabled=raw_perms(c,session.get('account'))
-  if disabled:session.clear();return redirect(url_for('login'))
-  g.section_perms=set(perms)
+  return
+ if role=='mills_manager':
+  g._auth_perms=set(loaded_perms)
+  g.section_perms=set(loaded_perms)
   ep=request.endpoint
   if ep in ('change_password','mobile.home'):return
   if ep=='main_sections':
-   secs=visible_sections(perms)
+   secs=visible_sections(loaded_perms)
    return redirect(secs[0]['url']) if len(secs)==1 else None
-  if not authorize(ep,request.method,perms):abort(403)
+  if not authorize(ep,request.method,loaded_perms):abort(403)
   return
- if session.get('role')=='staff':
+ if role=='staff':
+  g._staff_perms=set(loaded_perms)
+  g._auth_perms=set(loaded_perms)
   g.section_perms=set()
-  with auth_db() as c:sp,disabled=raw_staff(c,session.get('account'))
-  if disabled:session.clear();return redirect(url_for('login'))
   ep=request.endpoint
   if ep in ('change_password','mobile.home'):return
-  if ep in ('main_sections','dashboard'):return redirect(staff_home(sp))
+  if ep in ('main_sections','dashboard'):return redirect(staff_home(loaded_perms))
   need=STAFF_ENDPOINTS.get(ep)
   if need:
-   if need not in sp:abort(403)
+   if need not in loaded_perms:abort(403)
    if ep.startswith('settlements.'):
     g.staff_settlement_view=True
    return
-  if authorize(ep,request.method,{k for k in sp if k in STAFF_EXTRA_KEYS}):
-   g.staff_section=True;return   # explicitly granted manager-style section: pages treat this request as manager-like
+  if authorize(ep,request.method,{k for k in loaded_perms if k in STAFF_EXTRA_KEYS}):
+   g.staff_section=True;return
   abort(403)
 
 @app.errorhandler(403)
@@ -238,15 +233,15 @@ def login():
 
 @app.route('/logout',methods=['POST'])
 def logout():
+ require_csrf()
  session.clear();return redirect(url_for('login'))
 
 
 def require_csrf():
- if not session.get('csrf_token') or not hmac.compare_digest(session['csrf_token'],request.form.get('csrf_token','')):abort(400)
+ require_csrf_token(session_key='csrf_token',form_field='csrf_token')
 
 def get_csrf():
- if not session.get('csrf_token'):session['csrf_token']=secrets.token_urlsafe(32)
- return session['csrf_token']
+ return get_csrf_token('csrf_token')
 
 @app.route('/change-password',methods=['GET','POST'])
 def change_password():
@@ -363,92 +358,57 @@ def server_settings():
 def download_backup():
  if session.get('role')!='manager':abort(403)
  require_csrf()
- # Online SQLite backup: works with concurrent clients without copying a partial WAL file.
- memory=io.BytesIO()
- import tempfile
- with tempfile.TemporaryDirectory(prefix='smart_backup_') as folder:
-  target=Path(folder)/'smart.db'
-  source=sqlite3.connect(f'file:{(ROOT/"smart.db").as_posix()}?mode=ro',uri=True,timeout=30)
-  try:
-   with sqlite3.connect(str(target)) as dest:source.backup(dest,pages=1000,sleep=0.05)
-  finally:source.close()
-  with sqlite3.connect(str(target)) as check:
-   if check.execute('PRAGMA integrity_check').fetchone()[0]!='ok':abort(500)
-  memory.write(target.read_bytes())
- memory.seek(0)
- return send_file(memory,mimetype='application/vnd.sqlite3',as_attachment=True,download_name='smart_backup_'+time.strftime('%Y%m%d_%H%M%S')+'.db')
+ # Online SQLite backup streamed from temp file (avoids loading ~473 MB into RAM).
+ try:
+  temp_dir,target=create_verified_backup(ROOT/'smart.db',pages=1000,sleep=0.05)
+ except RuntimeError:
+  abort(500)
+ response=send_file(target,mimetype='application/vnd.sqlite3',as_attachment=True,download_name='smart_backup_'+time.strftime('%Y%m%d_%H%M%S')+'.db')
+ response.call_on_close(lambda:cleanup_backup_dir(temp_dir))
+ return response
 
-# SMART_LUXOR_STAFF_MILLS_V1: strict routing and password-version checks.
-class ProtectedMills:
- def __init__(self, app):
-  self.app = app
- def __call__(self, environ, start_response):
-  with app.request_context(environ):
-   sess = app.session_interface.open_session(app, request)
-   role = sess.get('role') if sess else None
-   username = sess.get('account') if sess else None
-   if not has_users() or role not in ('manager', 'staff', 'mills_manager') or not username:
-    return Response('Access denied', status=403)(environ, start_response)
-   with auth_db() as c:
-    account = c.execute('SELECT role,password_hash FROM app_users WHERE username=?', (username,)).fetchone()
-    perms = get_perms(c, username, role) if account else set()
-   if role == 'mills_manager' and 'mills_view' not in perms:
-    return Response('Access denied', status=403)(environ, start_response)
-   if (not account or account['role'] != role or not
-       hmac.compare_digest(sess.get('pw_version',''),
-         hashlib.sha256(account['password_hash'].encode()).hexdigest())):
-    return Response('Session expired', status=403)(environ, start_response)
-   if role == 'staff' and 'staff_mills' not in perms:
-    return Response('Access denied', status=403)(environ, start_response)
-   if role == 'staff':
-    path = environ.get('PATH_INFO', '/')
-    method = environ.get('REQUEST_METHOD', 'GET').upper()
-    # Luxor staff may view AND export only these 3 read-only pages (same data, no mutation).
-    # The dashboard is Luxor-only for staff; the national province ranking and its export stay manager-only.
-    read_pages = ('/', '/transactions', '/alerts', '/duplicates',
-                  '/export/transactions.csv', '/export/alerts.csv', '/export/duplicates.xlsx',
-                  '/export/mills-monthly.xlsx', '/export/cards-daily.xlsx')
-    if path == '' and method in ('GET', 'HEAD'):
-     return Response('', status=302, headers={'Location':'/mills-analytics/'})(environ, start_response)
-    # The month/region switcher in the shared page header posts here from every page staff can see
-    # (including the 3 above); region is forced to Luxor server-side in current_region() regardless
-    # of what is posted, so allowing the post does not let staff see another governorate.
-    if not ((method in ('GET', 'HEAD') and (path in read_pages or path.startswith('/static/')))
-            or (method == 'POST' and path in ('/select-month', '/select-region'))):
-     return Response('Access denied: read-only Luxor analytics', status=403,
-                     content_type='text/plain; charset=utf-8')(environ, start_response)
-  # Trusted, server-verified role; never accept it from client request headers.
-  environ['smart.account'] = username
-  environ['smart.role'] = role
-  environ['smart.perms'] = ','.join(sorted(perms))
-  environ['smart.nav'] = json.dumps(nav_payload(perms if role != 'staff' else {k for k in perms if k in STAFF_EXTRA_KEYS}))
-  return self.app(environ, start_response)
+def _load_account_and_perms(username,role):
+ with auth_db() as c:
+  account=c.execute('SELECT role,password_hash FROM app_users WHERE username=?',(username,)).fetchone()
+  perms=get_perms(c,username,role) if account else set()
+ return (dict(account) if account else None),perms
 
-class ProtectedMerchants:
- # SMART_MERCHANTS_V1: manager, or a custom account granted merchants_view. Staff never.
- def __init__(self, wsgi):
-  self.app = wsgi
- def __call__(self, environ, start_response):
-  with app.request_context(environ):
-   sess = app.session_interface.open_session(app, request)
-   role = sess.get('role') if sess else None
-   username = sess.get('account') if sess else None
-   if not has_users() or role not in ('manager', 'mills_manager', 'staff') or not username:
-    return Response('Access denied', status=403)(environ, start_response)
-   with auth_db() as c:
-    account = c.execute('SELECT role,password_hash FROM app_users WHERE username=?', (username,)).fetchone()
-    perms = get_perms(c, username, role) if account else set()
-   if (not account or account['role'] != role or not
-       hmac.compare_digest(sess.get('pw_version',''),
-         hashlib.sha256(account['password_hash'].encode()).hexdigest())):
-    return Response('Session expired', status=403)(environ, start_response)
-   if role in ('mills_manager', 'staff') and 'merchants_view' not in perms:
-    return Response('Access denied', status=403)(environ, start_response)
-   environ['smart.account'] = username
-   environ['smart.role'] = role
-   environ['smart.perms'] = ','.join(sorted(perms))
-   environ['smart.nav'] = json.dumps(nav_payload(perms if role != 'staff' else {k for k in perms if k in STAFF_EXTRA_KEYS}))
-   return self.app(environ, start_response)
+def _mills_staff_guard(environ,role,username,perms):
+ if role!='staff':
+  return None
+ path=environ.get('PATH_INFO','/')
+ method=environ.get('REQUEST_METHOD','GET').upper()
+ read_pages=('/','/transactions','/alerts','/duplicates',
+             '/export/transactions.csv','/export/alerts.csv','/export/duplicates.xlsx',
+             '/export/mills-monthly.xlsx','/export/cards-daily.xlsx')
+ if path=='' and method in ('GET','HEAD'):
+  return Response('',status=302,headers={'Location':'/mills-analytics/'})
+ if not ((method in ('GET','HEAD') and (path in read_pages or path.startswith('/static/')))
+         or (method=='POST' and path in ('/select-month','/select-region'))):
+  return Response('Access denied: read-only Luxor analytics',status=403,
+                  content_type='text/plain; charset=utf-8')
+ return None
+
+def _mills_perm_ok(role,perms):
+ if role=='mills_manager':return 'mills_view' in perms
+ if role=='staff':return 'staff_mills' in perms
+ return True
+
+def _merchants_perm_ok(role,perms):
+ if role in ('mills_manager','staff'):return 'merchants_view' in perms
+ return True
+
+def ProtectedMills(wsgi_app):
+ return ProtectedSubApp(app,wsgi_app,has_users_fn=has_users,load_account_and_perms_fn=_load_account_and_perms,
+                        nav_payload_fn=nav_payload,staff_extra_keys=STAFF_EXTRA_KEYS,
+                        allowed_roles=('manager','staff','mills_manager'),
+                        required_perm_for_role=_mills_perm_ok,extra_guard=_mills_staff_guard)
+
+def ProtectedMerchants(wsgi_app):
+ return ProtectedSubApp(app,wsgi_app,has_users_fn=has_users,load_account_and_perms_fn=_load_account_and_perms,
+                        nav_payload_fn=nav_payload,staff_extra_keys=STAFF_EXTRA_KEYS,
+                        allowed_roles=('manager','mills_manager','staff'),
+                        required_perm_for_role=_merchants_perm_ok)
 
 application=DispatcherMiddleware(app,{'/mills-analytics':ProtectedMills(mills.app),'/merchant-system':ProtectedMerchants(merchant.app)})
 if __name__=='__main__':

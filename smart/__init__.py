@@ -1,0 +1,1 @@
+"""SMART layered architecture package."""

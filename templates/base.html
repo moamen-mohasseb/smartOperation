@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} | SMART</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='smart.css') }}">
+</head>
+<body>
+  <header class="nav">
+    <div class="navin">
+      <a class="brand" href="{{ url_for('main_sections') }}">
+        <img class="logo" src="{{ url_for('logo_file') }}" alt="Smart Digital Services">
+        <span><small>تقييم الموظفين • الخزينة • المطاحن</small></span>
+      </a>
+      <nav class="menu">
+        {% if session.get('account') %}
+          <span style="display:block;color:white;background:#274662;padding:8px 11px;border-radius:9px;white-space:nowrap">
+            المستخدم الحالي: {{ 'المدير' if session.get('role')=='manager' else ('مستخدم بصلاحيات' if session.get('role')=='mills_manager' else 'الموظفون (حساب مشترك)') }} — {{ session.get('account') }}
+          </span>
+        {% endif %}
+        {% if session.get('role')=='staff' %}
+          {% if 'staff_custody' in staff_perms %}
+            <a class="{{ 'active' if request.path.startswith('/advances') and not request.path.startswith('/advances/expense') and not request.path.startswith('/advances/select') }}" href="{{ url_for('allowances.home') }}">الرئيسية – إجمالي العهد</a>
+            <a class="{{ 'active' if request.path.startswith('/advances/expense') }}" href="{{ url_for('allowances.add_expense') }}">إضافة مصروف</a>
+          {% endif %}
+          {% if 'staff_requests' in staff_perms %}
+            <a class="{{ 'active' if request.path.startswith('/staff-cash/requests') }}" href="{{ url_for('staff_requests.my_requests') }}">طلب عهدة وطلباتي</a>
+          {% endif %}
+          {% if 'staff_treasury' in staff_perms %}
+            <a class="{{ 'active' if request.path.startswith('/staff-cash') and not request.path.startswith('/staff-cash/requests') }}" href="{{ url_for('staff_requests.home') }}">الخزينة والمصروفات (عرض فقط)</a>
+            <a class="{{ 'active' if request.path.startswith('/cash/settlements') }}" href="{{ url_for('settlements.home') }}">التسويات (عرض فقط)</a>
+          {% endif %}
+          {% if 'staff_mills' in staff_perms %}
+            <a href="/mills-analytics/">لوحة تحكم الأقصر</a>
+            <a class="{{ 'active' if request.path.startswith('/mills-analytics/transactions') }}" href="/mills-analytics/transactions">حركات مطاحن الأقصر</a>
+            <a class="{{ 'active' if request.path.startswith('/mills-analytics/alerts') }}" href="/mills-analytics/alerts">تنبيهات التكرار</a>
+            <a class="{{ 'active' if request.path.startswith('/mills-analytics/duplicates') }}" href="/mills-analytics/duplicates">تفاصيل التكرار</a>
+          {% endif %}
+          {% if 'staff_custody' in staff_perms %}
+            <a href="{{ url_for('allowances.select') }}">اختيار موظف</a>
+          {% endif %}
+          {% for s in staff_sections %}
+            <a class="{{ 'active' if request.path.startswith(s.prefixes) and not (s.key=='cash' and request.path.startswith('/cash/settlements')) }}" href="{{ s.url }}">{{ s.label }}</a>
+          {% endfor %}
+        {% else %}
+          <a class="{{ 'active' if request.path=='/' }}" href="{{ url_for('main_sections') }}">الرئيسية</a>
+          {% for s in nav_sections %}
+            <a class="{{ 'active' if request.path.startswith(s.prefixes) and not (s.key=='cash' and request.path.startswith('/cash/settlements')) }}" href="{{ s.url }}">
+              {{ s.label }}{% if s.key=='requests' and pending_staff_count is defined and pending_staff_count() %} <span style="background:#c0392b;color:#fff;border-radius:10px;padding:0 7px;font-size:12px">{{ pending_staff_count() }}</span>{% endif %}
+            </a>
+          {% endfor %}
+        {% endif %}
+        <a href="{{ url_for('change_password') }}">تغيير كلمة السر</a>
+        {% if session.get('role')=='manager' %}
+          <a class="{{ 'active' if request.path.startswith('/manager/users') }}" href="{{ url_for('manage_users') }}">المستخدمون والصلاحيات</a>
+          <a href="{{ url_for('server_settings') }}">إعدادات السيرفر والنسخ الاحتياطي</a>
+        {% endif %}
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn secondary" style="padding:5px 9px">خروج</button>
+        </form>
+      </nav>
+    </div>
+  </header>
+  {% if ro_notice %}
+    <div class="alert" style="max-width:1200px;margin:12px auto">{{ ro_notice }}</div>
+  {% endif %}
+  <main class="shell">
+    <h1>{{ title }}</h1>
+    {% if subtitle %}<p class="sub">{{ subtitle }}</p>{% endif %}
+    {% with messages=get_flashed_messages() %}
+      {% for message in messages %}
+        <div class="alert">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {{ body|safe }}
+  </main>
+  <div class="footer">SMART • نظام محلي • خذ نسخة احتياطية دورية لحفظ التقييمات وكشوف الخزينة</div>
+</body>
+</html>

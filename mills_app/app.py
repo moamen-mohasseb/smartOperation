@@ -987,6 +987,16 @@ def api_alerts():
 def egp(cents):return f'{(cents or 0)/100:,.2f}'
 @app.template_filter('number')
 def number(v):return f'{v or 0:,}'
+def create_mills_app(template_dir: str | None = None, static_dir: str | None = None):
+ """Factory wrapper for mounting the Mills sub-app inside unified_server."""
+ from jinja2 import FileSystemLoader
+ tpl = str(Path(template_dir) if template_dir else (BASE / 'templates'))
+ stc = str(Path(static_dir) if static_dir else (BASE / 'static'))
+ app.template_folder = tpl
+ app.jinja_loader = FileSystemLoader(tpl)
+ app.static_folder = stc
+ return app
+
 if __name__=='__main__':
  import argparse
  parser=argparse.ArgumentParser();parser.add_argument('--init-import',type=str,help='Excel path for first import');parser.add_argument('--no-run',action='store_true');parser.add_argument('--host',default='127.0.0.1');parser.add_argument('--port',type=int,default=5000)
