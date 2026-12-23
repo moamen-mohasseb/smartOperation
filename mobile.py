@@ -136,7 +136,8 @@ def mills():
   tot=c.execute('SELECT COUNT(*) n,COALESCE(SUM(t.amount_cents),0) amount,COUNT(DISTINCT t.terminal_id) mills'+base+" AND t.transaction_status='Success'",a).fetchone()
   tod=c.execute('SELECT COUNT(*) n,COALESCE(SUM(t.amount_cents),0) amount,COUNT(DISTINCT t.terminal_id) mills'+base+" AND t.transaction_status='Success' AND t.transaction_day=?",a+[last]).fetchone() if last else {'n':0,'amount':0,'mills':0}
   row=c.execute("SELECT value FROM mills_settings WHERE key='duplicate_window'").fetchone();window=row[0] if row else 'day'
-  alerts=c.execute('SELECT COUNT(*) AS n,COALESCE(SUM(copies-1),0) extra FROM ('+M.duplicate_sql(window,LUXOR,start,end)+')',(LUXOR,)).fetchone()
+  dup_sql,dup_args=M.duplicate_sql(window,LUXOR,start,end)
+  alerts=c.execute('SELECT COUNT(*) AS n,COALESCE(SUM(copies-1),0) extra FROM ('+dup_sql+')',dup_args).fetchone()
   daily=[dict(r) for r in c.execute('SELECT t.transaction_day day,COUNT(*) n,COALESCE(SUM(t.amount_cents),0) cents'+base+" AND t.transaction_status='Success' GROUP BY t.transaction_day ORDER BY t.transaction_day DESC LIMIT 14",a)][::-1]
   top=[dict(r) for r in c.execute('SELECT m.mill_name name,COUNT(*) n,SUM(t.amount_cents) cents'+base+" AND t.transaction_status='Success' GROUP BY t.terminal_id ORDER BY SUM(t.amount_cents) DESC LIMIT 5",a)]
   status=[dict(r) for r in c.execute('SELECT t.transaction_status name,COUNT(*) n'+base+' GROUP BY t.transaction_status ORDER BY n DESC',a)]
