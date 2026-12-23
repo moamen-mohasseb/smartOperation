@@ -62,11 +62,13 @@ class ProtectedSubApp:
                 early = self._extra_guard(environ, role, username, perms)
                 if early is not None:
                     return early(environ, start_response)
+            csrf_tok = str(sess.get("csrf_token", "")) if sess else ""
 
         # Trusted, server-verified identity; never accept from client request headers.
         environ["smart.account"] = username
         environ["smart.role"] = role
         environ["smart.perms"] = ",".join(sorted(perms))
+        environ["smart.csrf"] = csrf_tok
         nav_perms = perms if role != "staff" else {k for k in perms if k in self._staff_extra_keys}
         environ["smart.nav"] = json.dumps(self._nav_payload(nav_perms))
         return self._wsgi_app(environ, start_response)

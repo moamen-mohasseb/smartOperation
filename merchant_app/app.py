@@ -208,7 +208,8 @@ SYN = {
  "mid_sale": ["mid sale", "bm mid"],
 }
 LOOKUP = {nh(x): c for c, xs in SYN.items() for x in xs}
-TX_COLS = ["service_type", "mask_pan", "msgtype", "acceptorname", "amount", "refnum",
+TX_COLS = ["service_type", "mask_pan", "msgtype", "acceptorname",
+           "amount", "total_amount", "fees", "net_amount", "refnum",
            "respcode", "trandate", "entityid", "termid", "local_time", "local_date", "address1"]
 
 MERCH_FIELDS = ["governorate", "name_ar", "name_en", "manager", "activity", "service",
@@ -440,14 +441,22 @@ def process_response(conn, filename, info):
                 extra=f"مربوط بطلب سابق: {st['linked']} | بدون طلب (أُنشئ كتاجر جديد): {st['new']} | مفاتيح مضافة: {st['keys']}")
 
 def to_amount(v):
-    try: return float(str(v).replace(",", "").strip())
-    except ValueError: return 0.0
+    from smart.domain.merchants.rules import parse_merchant_amount
+    return parse_merchant_amount(v)
+
+def _find_matching_tx(conn, refnum, termid, local_date, local_time):
+    return conn.execute(
+        "SELECT id, amount, local_time, entityid FROM mch_transactions "
+        "WHERE termid=? AND local_date=? AND (refnum=? OR LTRIM(refnum,'0')=LTRIM(?,'0')) "
+        "ORDER BY CASE WHEN local_time=? THEN 0 ELSE 1 END, CASE WHEN COALESCE(amount,0)=0 THEN 0 ELSE 1 END, id",
+        (termid, local_date, refnum, refnum, local_time),
+    ).fetchall()
 
 def process_transactions(conn, filename, info):
+    from smart.domain.merchants.rules import extract_merchant_amount, reconcile_zero_amount_match
     rows, hi, mp, headers, _, _ = info
     bid = new_batch(conn, "transactions", filename)
-    before = conn.total_changes
-    data, total = [], 0
+    inserted = updated = skipped = total = 0
     g_ = lambda row, c: row[mp[c]] if c in mp and mp[c] < len(row) else None
     for row in rows[hi + 1:]:
         if not any(c not in (None, "") for c in row): continue
@@ -458,22 +467,76 @@ def process_transactions(conn, filename, info):
         if sl in ("cash in", "cash out"): op = "CICO"
         elif sl == "sale": op = "PSP"
         else: op = "CICO" if termid.startswith("H") else ("PSP" if termid.startswith("SM") else "OTHER")
-        ld = to_date(g_(row, "local_date")) or to_date(g_(row, "trandate"))
-        data.append((bid, op, stype, s(g_(row, "mask_pan")), s(g_(row, "msgtype")), s(g_(row, "acceptorname")),
-                     to_amount(g_(row, "amount")), s(g_(row, "refnum")), s(g_(row, "respcode")),
-                     to_date(g_(row, "trandate")), s(g_(row, "entityid")), termid,
-                     s(g_(row, "local_time")), ld, s(g_(row, "address1"))))
-    conn.executemany("""INSERT OR IGNORE INTO mch_transactions(batch_id,op_type,service_type,mask_pan,msgtype,
-        acceptor_name,amount,refnum,respcode,trandate,entityid,termid,local_time,local_date,address1)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", data)
-    inserted = conn.total_changes - before
-    relink(conn, only_unlinked=True)
+        mask_pan = s(g_(row, "mask_pan"))
+        msgtype = s(g_(row, "msgtype"))
+        acceptor_name = s(g_(row, "acceptorname"))
+        amount = extract_merchant_amount(g_, row)
+        refnum = s(g_(row, "refnum"))
+        respcode = s(g_(row, "respcode"))
+        trandate = to_date(g_(row, "trandate"))
+        entityid = s(g_(row, "entityid"))
+        local_time = s(g_(row, "local_time"))
+        local_date = to_date(g_(row, "local_date")) or trandate
+        address1 = s(g_(row, "address1"))
+
+        matches = _find_matching_tx(conn, refnum, termid, local_date, local_time)
+        action, target_id, stale_zero_id = reconcile_zero_amount_match(matches, amount)
+
+        if action == "dedupe_zero":
+            conn.execute("DELETE FROM mch_transactions WHERE id=?", (stale_zero_id,))
+            conn.execute(
+                "UPDATE mch_transactions SET batch_id=?, entityid=COALESCE(NULLIF(?, ''), entityid), "
+                "acceptor_name=COALESCE(NULLIF(?, ''), acceptor_name), "
+                "service_type=COALESCE(NULLIF(?, ''), service_type) WHERE id=?",
+                (bid, entityid, acceptor_name, stype, target_id),
+            )
+            updated += 1
+            continue
+
+        if action == "update_zero":
+            try:
+                conn.execute(
+                    "UPDATE mch_transactions SET amount=?, batch_id=?, "
+                    "entityid=COALESCE(NULLIF(?, ''), entityid), "
+                    "acceptor_name=COALESCE(NULLIF(?, ''), acceptor_name), "
+                    "service_type=COALESCE(NULLIF(?, ''), service_type) WHERE id=?",
+                    (amount, bid, entityid, acceptor_name, stype, target_id),
+                )
+                updated += 1
+            except sqlite3.IntegrityError:
+                conn.execute("DELETE FROM mch_transactions WHERE id=?", (target_id,))
+                skipped += 1
+            continue
+
+        if action == "skip_exact":
+            conn.execute(
+                "UPDATE mch_transactions SET entityid=COALESCE(NULLIF(?, ''), entityid), "
+                "acceptor_name=COALESCE(NULLIF(?, ''), acceptor_name), "
+                "service_type=COALESCE(NULLIF(?, ''), service_type) WHERE id=?",
+                (entityid, acceptor_name, stype, target_id),
+            )
+            skipped += 1
+            continue
+
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO mch_transactions(batch_id,op_type,service_type,mask_pan,msgtype,
+               acceptor_name,amount,refnum,respcode,trandate,entityid,termid,local_time,local_date,address1)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (bid, op, stype, mask_pan, msgtype, acceptor_name, amount, refnum, respcode,
+             trandate, entityid, termid, local_time, local_date, address1),
+        )
+        if cur.rowcount == 1:
+            inserted += 1
+        else:
+            skipped += 1
+
+    relink(conn, only_unlinked=False)
     linked = conn.execute("SELECT COUNT(*) FROM mch_transactions WHERE batch_id=? AND merchant_id IS NOT NULL", (bid,)).fetchone()[0]
-    finish_batch(conn, bid, rows_total=total, rows_new=inserted, rows_updated=0, rows_skipped=total - inserted,
-                 details=f"linked={linked}")
-    return dict(kind="transactions", filename=filename, total=total, new=inserted, updated=0,
-                skipped=total - inserted,
-                extra=f"مربوطة بتاجر: {linked} | غير مربوطة (طرفية غير مسجلة): {inserted - linked} | مكررة تم تجاهلها: {total - inserted}")
+    finish_batch(conn, bid, rows_total=total, rows_new=inserted, rows_updated=updated, rows_skipped=skipped,
+                 details=f"linked={linked}, updated_amount={updated}")
+    return dict(kind="transactions", filename=filename, total=total, new=inserted, updated=updated,
+                skipped=skipped,
+                extra=f"مربوطة بتاجر: {linked} | غير مربوطة: {max(0, total - inserted - updated - skipped)} | تم تحديث المبلغ: {updated} | مكررة بدون تغيير: {skipped}")
 
 def relink(conn, only_unlinked=False):
     by_tid, by_mid = {}, {}

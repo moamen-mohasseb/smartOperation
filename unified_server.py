@@ -220,7 +220,7 @@ def login():
    if account['role'] in ('mills_manager','staff'):
     with auth_db() as c:disabled=(raw_perms(c,username)[1] if account['role']=='mills_manager' else raw_staff(c,username)[1])
     if disabled:return page('تسجيل الدخول','''<div class="card"><div class="alert">هذا الحساب موقوف. تواصل مع المدير.</div><a class="btn" href="{{url_for('login')}}">رجوع</a></div>''')
-   session.clear();session.permanent=True;session['role']=account['role'];session['account']=username;session['pw_version']=hashlib.sha256(account['password_hash'].encode()).hexdigest()
+   session.clear();session.permanent=True;session['role']=account['role'];session['account']=username;session['pw_version']=hashlib.sha256(account['password_hash'].encode()).hexdigest();session['csrf_token']=secrets.token_urlsafe(32)
    if 'Mobi' in request.headers.get('User-Agent',''):   # phones open the mobile mini version first
     with auth_db() as c:mp=get_perms(c,username,account['role'])
     if mobile_app.tabs_for(account['role'],mp):return redirect(url_for('mobile.home'))

@@ -52,7 +52,7 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 <div style="padding:10px 18px 2px;font-size:11px;color:#6b7280">SMART</div>
 {% if smart_nav %}<a href="/">⌂ SMART الرئيسية</a>{% for s in smart_nav %}{% if s.key!='merchants' %}<a href="{{s.url}}">{{s.label}}</a>{% endif %}{% endfor %}{% endif %}
 <a href="/change-password">تغيير كلمة السر</a>
-<form method="post" action="/logout" style="padding:6px 14px"><button type="submit" style="width:100%">خروج ({{ smart_account }})</button></form></aside>
+<form method="post" action="/logout" style="padding:6px 14px"><input type="hidden" name="csrf_token" value="{{ request.environ.get('smart.csrf', '') }}"><button type="submit" style="width:100%">خروج ({{ smart_account }})</button></form></aside>
 <main>{% with msgs=get_flashed_messages(with_categories=true) %}{% for c,m in msgs %}<div class="flash {{c}}">{{m}}</div>{% endfor %}{% endwith %}
 {% if gov_current or month_current %}<div class="flash" style="background:#dbeafe;color:#1e3a8a">🔎 العرض مقيّد:
 {% if gov_current %}محافظة <b>{{gov_current}}</b>{% endif %}{% if gov_current and month_current %} · {% endif %}{% if month_current %}شهر <b>{{month_current}}</b>{% endif %}
