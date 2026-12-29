@@ -55,5 +55,5 @@ def test_migrator_applies_idempotently_and_detects_checksum_drift(tmp_path: Path
 def test_real_baseline_migration_is_idempotent(tmp_path: Path):
     root = Path(__file__).resolve().parents[2]
     db_path = tmp_path / "baseline.db"
-    assert apply_migrations(db_path, root / "migrations") == ["0001"]
+    assert apply_migrations(db_path, root / "migrations") == ["0001", "0002"]
     assert apply_migrations(db_path, root / "migrations") == []

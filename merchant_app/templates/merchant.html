@@ -26,6 +26,36 @@
 {% for r in stats %}<tr><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{{r.service_type}}</td><td>{{r.c|num}}</td><td>{{r.s|money}}</td><td>{{r.d1}}</td><td>{{r.d2}}</td></tr>
 {% else %}<tr><td colspan="6" class="mut">لا توجد عمليات</td></tr>{% endfor %}</table>
 {% if stats %}<p><a href="{{url_for('transactions.transactions',merchant_id=m.id)}}">كل العمليات ←</a></p>{% endif %}</div></div></div>
+<div class="card"><h3>المطاحن المرتبطة (ربط يدوي){% if d1 or d2 %} <small class="mut">({{d1}} → {{d2}})</small>{% endif %}</h3>
+<p class="mut">معرف التاجر (PK): <b>#{{m.id}}</b> · كود المطحن الأساسي (FK): <b dir="ltr">{% if mill_fk and can_view_mills %}<a href="/mills-analytics/transactions?terminal={{mill_fk}}">{{mill_fk}}</a>{% else %}{{mill_fk or '—'}}{% endif %}</b></p>
+<p class="mut">يمكن ربط التاجر بأي مطحن في نظام المطاحن حتى لو لم يشتركا في الاسم أو المحافظة أو رقم الجهاز، وسيتم تحديث مفتاح الربط (FK) تلقائيًا في الجدولين.</p>
+<div class="tw"><table>
+<tr><th>رقم الجهاز</th><th>اسم المطحن</th><th>المحافظة</th><th>الحالة</th><th>العمليات</th><th>مبيعات المطحن (جنيه)</th><th>ملاحظة</th><th></th></tr>
+{% for lm in linked_mills %}<tr>
+<td style="direction:ltr;text-align:right">{% if can_view_mills %}<a href="/mills-analytics/transactions?terminal={{lm.terminal_id}}">{{lm.terminal_id}}</a>{% else %}{{lm.terminal_id}}{% endif %}</td>
+<td>{{lm.mill_name or '—'}}</td>
+<td>{{lm.region or '—'}}</td>
+<td>{{lm.status or '—'}}</td>
+<td>{{lm.tx_count|num}}</td>
+<td>{{((lm.sales_cents or 0)/100)|money}}</td>
+<td>{{lm.note or '—'}}</td>
+<td>{% if can_edit %}<form method="post" action="{{url_for('merchants.unlink_mill',mid=m.id,terminal_id=lm.terminal_id)}}" onsubmit="return confirm('إلغاء الربط مع المطحن {{lm.terminal_id}}؟')"><input type="hidden" name="csrf_token" value="{{link_csrf}}"><button class="btn r" style="padding:1px 7px">إلغاء الربط</button></form>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="8" class="mut">لا توجد مطاحن مرتبطة يدويًا بهذا التاجر</td></tr>{% endfor %}
+</table></div>
+{% if can_edit %}
+{% if available_mills %}
+<form method="post" action="{{url_for('merchants.link_mill',mid=m.id)}}" class="f" style="margin-top:10px">
+<input type="hidden" name="csrf_token" value="{{link_csrf}}">
+<label>ربط بمطحن
+<select name="terminal_id" required style="min-width:260px">
+<option value="">— اختر المطحن —</option>
+{% for ml in available_mills %}<option value="{{ml.terminal_id}}">{{ml.terminal_id}} — {{ml.mill_name}}{% if ml.region %} ({{ml.region}}){% endif %}</option>{% endfor %}
+</select></label>
+<label>ملاحظة (اختياري)<input name="note" maxlength="300" placeholder="سبب الربط"></label>
+<button type="submit">🔗 ربط المطحن</button>
+</form>
+{% else %}<p class="mut" style="margin-top:8px">لا توجد مطاحن إضافية متاحة للربط.</p>{% endif %}
+{% endif %}</div>
 {% if txs %}<div class="card tw"><h3>آخر العمليات</h3><table><tr><th>التاريخ</th><th>الوقت</th><th>النوع</th><th>الخدمة</th><th>المبلغ</th><th>RefNum</th><th>TID</th><th>الكارت</th></tr>
 {% for t in txs %}<tr><td>{{t.local_date}}</td><td>{{t.local_time}}</td><td><span class="badge {{t.op_type}}">{{t.op_type}}</span></td><td>{{t.service_type}}</td><td>{{t.amount|money}}</td><td>{{t.refnum}}</td><td>{{t.termid}}</td><td>{{t.mask_pan}}</td></tr>{% endfor %}</table></div>{% endif %}
 <details class="card"><summary>البيانات الأصلية من ملف الطلب / الرد</summary><div class="two">

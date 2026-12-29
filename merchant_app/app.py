@@ -74,6 +74,7 @@ def inject_perms():
         can_add=can("merchants_add"),
         can_delete=can("merchants_delete"),
         can_edit=can("merchants_edit"),
+        can_view_mills=can("mills_view"),
         smart_role=role,
         smart_account=request.environ.get("smart.account", ""),
         smart_nav=json.loads(request.environ.get("smart.nav") or "[]"),
@@ -115,7 +116,7 @@ def f_money(v):
     return f_num(v, 2)
 
 
-KIND_AR = {"request": "طلب", "response": "رد", "transactions": "عمليات"}
+KIND_AR = {"request": "طلب", "response": "رد", "merchants_export": "تحديث التجار (ملف مُصدّر)", "transactions": "عمليات"}
 
 
 @app.template_filter("kind_ar")

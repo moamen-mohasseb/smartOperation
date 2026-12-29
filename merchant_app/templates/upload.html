@@ -6,10 +6,11 @@
 <p class="mut">
 <span class="badge CICO">طلب</span> بيانات التجار والمستندات &nbsp;
 <span class="badge ok">رد</span> يحتوي TID/MID (<b>H…</b> = CICO ، <b>SM…</b> = PSP) &nbsp;
+<span class="badge CICO">تحديث من ملف مُصدّر</span> ملف <code>merchants.xlsx</code> المُنزَّل من صفحة التجار (يحدّث البيانات حسب <b>#</b>) &nbsp;
 <span class="badge PSP">عمليات</span> SERVICE_TYPE / TERMID / AMOUNT …</p>
 <input type="file" name="files" multiple accept=".xlsx,.xlsm" required></div>
 <p><button>رفع ومعالجة</button></p></form>
-<p class="mut">ترتيب المعالجة تلقائي: الطلبات ← الردود ← العمليات. إعادة رفع نفس الملف آمنة (لا تتكرر السجلات).</p></div>
+<p class="mut">ترتيب المعالجة تلقائي: الطلبات ← الردود ← تحديث التجار المُصدّر ← العمليات. إعادة رفع نفس الملف آمنة (لا تتكرر السجلات، وتُسجَّل التعديلات في سجل التعديل).</p></div>
 {% if results %}<div class="card"><h3>نتيجة المعالجة</h3><div class="tw"><table>
 <tr><th>الملف</th><th>النوع</th><th>الصفوف</th><th>جديد</th><th>محدّث</th><th>متجاهل</th><th>تفاصيل</th></tr>
 {% for r in results %}{% if r.error %}<tr><td>{{r.filename}}</td><td colspan="6" style="color:var(--err)">{{r.msg}}</td></tr>

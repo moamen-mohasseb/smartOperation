@@ -22,6 +22,24 @@
 {% for r in bytype %}<tr><td><span class="badge {{r.op_type}}">{{r.op_type}}</span></td><td>{% if r.service_type=='Cash Out' %}صرف (Cash Out){% elif r.service_type=='Cash In' %}إيداع (Cash In){% elif r.service_type=='Sale' %}بيع (Sale){% else %}{{r.service_type}}{% endif %}</td>
 <td>{{r.c|num}}</td><td>{{r.s|money}}</td><td>{{r.av|money}}</td><td>{{r.merchants|num}}</td><td>{{r.terms|num}}</td></tr>
 {% else %}<tr><td colspan="7" class="mut">لا توجد عمليات — ارفع ملف يبدأ بـ 3</td></tr>{% endfor %}</table></div></div>
+<div class="card"><h3>مقارنة المبيعات بين الشهور (نفس الفترة)</h3>
+<p class="mut">من اليوم 1 حتى اليوم {{cmp_dday}} من كل شهر | محافظة {{gov_current or 'الكل'}} | مقارنة عمليات التجار (CICO + PSP) بنفس عدد الأيام</p>
+<div class="tw"><table style="min-width:780px">
+<tr><th>الشهر</th><th>الفترة</th><th>العمليات</th><th>CICO / PSP</th><th>المبيعات (جنيه)</th><th>تغيّر هذا الشهر عنه</th><th>التجار النشطين</th><th>الأطراف</th><th>الشهر كاملًا: المبيعات</th><th>الشهر كاملًا: التجار</th></tr>
+{% set mx_cmp = (month_cmp|map(attribute='amount')|max) or 1 %}
+{% for r in month_cmp %}<tr {% if loop.first %}style="font-weight:700;background:rgba(100,116,139,.1)"{% endif %}>
+<td>{{r.month}}{% if loop.first %} (الحالي){% endif %}</td>
+<td><bdi dir="ltr">{{r.start}}</bdi> إلى <bdi dir="ltr">{{r.end}}</bdi></td>
+<td>{{r.n|num}}</td>
+<td><span class="badge CICO">{{r.cico|num}}</span> <span class="badge PSP">{{r.psp|num}}</span></td>
+<td>{{r.amount|money}}<div style="height:6px;background:#dbe5f1;border-radius:4px;margin-top:3px"><i style="display:block;height:100%;width:{{(100*r.amount/mx_cmp)|round|int}}%;background:#123c77;border-radius:4px"></i></div></td>
+<td>{% if r.pct is none %}—{% else %}<span style="color:{{'#0f9d58' if r.pct>=0 else '#d93025'}}">{{'%+.1f'|format(r.pct)}}%</span>{% endif %}</td>
+<td>{{r.merchants|num}}</td>
+<td>{{r.terms|num}}</td>
+<td>{% if r.full %}{{r.full.amount|money}}{% else %}—{% endif %}</td>
+<td>{% if r.full %}{{r.full.merchants|num}}{% else %}—{% endif %}</td>
+</tr>{% else %}<tr><td colspan="10" class="mut">لا توجد بيانات للمقارنة</td></tr>{% endfor %}
+</table></div></div>
 <div class="two">
 <div class="card"><h3>أعلى التجار نشاطاً</h3><div class="tw"><table><tr><th>التاجر</th><th>المحافظة</th><th>النوع</th><th>العمليات</th><th>المبلغ</th></tr>
 {% for r in top %}<tr><td><a href="{{url_for('merchants.merchant',mid=r.id)}}">{{r.name_ar or r.name_en}}</a></td><td>{{r.governorate}}</td>
@@ -34,6 +52,44 @@
 <div class="card"><h3>العمليات اليومية</h3><div class="tw"><table><tr><th>التاريخ</th><th>العمليات</th><th>CICO</th><th>PSP</th><th>المبلغ</th><th style="width:30%"></th></tr>
 {% for r in daily %}<tr><td>{{r.d}}</td><td>{{r.c|num}}</td><td>{{r.cico|num}}</td><td>{{r.psp|num}}</td><td>{{r.s|num}}</td><td><div class="bar" style="width:{{(r.c*100/mx)|round}}%"></div></td></tr>
 {% else %}<tr><td colspan="6" class="mut">—</td></tr>{% endfor %}</table></div></div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><h3 style="margin:0">مبيعات كل مطحن خلال الشهر</h3><a class="btn g" href="{{ url_for('dashboard.dashboard', **({'from': sales_d1, 'to': sales_d2, 'export': 'mills'} if (sales_d1 or sales_d2) else {'export': 'mills'})) }}">⬇ تصدير المطاحن Excel</a></div>
+<p class="mut">{% if sales_d1 or sales_d2 %}من {{sales_d1 or '—'}} إلى {{sales_d2 or '—'}} | {% endif %}محافظة {{gov_current or 'الكل'}} | العمليات الناجحة فقط؛ المطاحن بدون حركات تظهر بصفر</p>
+<div class="tw"><table>
+<tr><th>الاسم القانوني للمطحن</th><th>رقم الجهاز</th><th>المحافظة</th><th>التاجر المرتبط</th><th>عدد العمليات</th><th>إجمالي المبيعات (جنيه)</th><th>آخر حركة</th></tr>
+{% for ms in mill_sales_rows %}<tr>
+<td>{{ms.mill_name}}</td>
+<td style="direction:ltr;text-align:right">{% if can_view_mills %}<a href="/mills-analytics/transactions?terminal={{ms.terminal_id}}">{{ms.terminal_id}}</a>{% else %}{{ms.terminal_id}}{% endif %}</td>
+<td>{{ms.region or '—'}}</td>
+<td>{% for lm in ms.linked_merchants %}{% if not loop.first %}، {% endif %}<a href="{{url_for('merchants.merchant',mid=lm.merchant_id)}}">{{lm.name}}</a>{% else %}—{% endfor %}</td>
+<td>{{ms.operations|num}}</td>
+<td>{{((ms.sales_cents or 0)/100)|money}}</td>
+<td>{{ms.last_day or '—'}}</td>
+</tr>{% else %}<tr><td colspan="7" class="mut">لا توجد مطاحن مسجلة ضمن الاختيار الحالي</td></tr>{% endfor %}
+<tfoot><tr style="font-weight:700;background:#f1f5f9">
+<td colspan="4">إجمالي المحافظة ({{mill_sales_rows|length|num}} مطحن)</td>
+<td>{{mill_sales_summary.operations|num}}</td>
+<td>{{((mill_sales_summary.sales_cents or 0)/100)|money}}</td>
+<td></td>
+</tr></tfoot>
+</table></div></div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><h3 style="margin:0">ملخص مدفوعات المطاحن (mill / مطحن)</h3><a class="btn g" href="{{ url_for('dashboard.dashboard', **({'from': d1, 'to': d2, 'export': 'mills'} if (d1 or d2) else {'export': 'mills'})) }}">⬇ تصدير المطاحن Excel</a></div>
+<p class="mut">يعرض جميع المطاحن المسجلة في المحافظة المختارة (حتى التي ليس لها عمليات خلال الفترة) والتجار المرتبطين يدويًا بمطاحن مع أي عمليات مطابقة لـ <code>mill</code> أو <code>مطحن</code>.</p>
+<div class="tw"><table>
+<tr><th>المطحن / التاجر</th><th>المطحن المرتبط</th><th>المحافظة</th><th>النوع</th><th>العمليات</th><th>إجمالي المبلغ (جنيه)</th></tr>
+{% for r in mill_rows %}<tr>
+<td>{% if r.merchant_id %}<a href="{{url_for('merchants.merchant',mid=r.merchant_id)}}">{{r.name}}</a>{% else %}{{r.name}}{% if r.termid %} <small class="mut">({{r.termid}})</small>{% endif %}{% endif %}</td>
+<td style="direction:ltr;text-align:right">{% for lm in r.linked_mills %}{% if not loop.first %}, {% endif %}{% if can_view_mills %}<a href="/mills-analytics/transactions?terminal={{lm.terminal_id}}">{{lm.terminal_id}}</a>{% else %}{{lm.terminal_id}}{% endif %}{% else %}—{% endfor %}</td>
+<td>{{r.gov or '—'}}</td>
+<td>{% for t in r.types.split(',') if t %}<span class="badge {{t}}">{{t}}</span>{% endfor %}</td>
+<td>{{r.tx_count|num}}</td>
+<td>{{r.total_amount|money}}</td>
+</tr>{% else %}<tr><td colspan="6" class="mut">لا توجد مدفوعات مطابقة لـ mill أو مطحن أو مرتبطة يدويًا ضمن الفترة المختارة</td></tr>{% endfor %}
+<tfoot><tr style="font-weight:700;background:#f1f5f9">
+<td colspan="4">الإجمالي الكلي ({{mill_summary.count|num}} مطحن)</td>
+<td>{{mill_summary.tx_count|num}}</td>
+<td>{{mill_summary.total_amount|money}}</td>
+</tr></tfoot>
+</table></div></div>
 <div class="card" style="border-color:#fcd34d"><h3>عمليات غير مربوطة بتاجر: {{k.unl_tx|num}} عملية على {{k.unl_terms|num}} طرفية</h3>
 <p class="mut">طرفيات لها عمليات ولا يوجد لها ملف رد (TID/MID) مسجل. بمجرد رفع الرد الخاص بها يتم ربطها تلقائياً.</p>
 <div class="tw"><table><tr><th>TID</th><th>MID</th><th>النوع</th><th>الاسم في العملية</th><th>العنوان</th><th>العمليات</th><th>المبلغ</th><th></th></tr>

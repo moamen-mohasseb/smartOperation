@@ -65,12 +65,67 @@ def time_str(v) -> str:
         return "00:00:00"
 
 
-def xlsx_rows(path, sheet: str):
+def detect_best_sheet(wb, kind: str = "transactions", requested: str = "") -> str:
+    """Pick the best worksheet automatically by matching expected header columns.
+
+    If `requested` matches an existing sheet name, use it directly.
+    Otherwise prefer default sheet names (`MillsData` / `MillTRans`) if they
+    contain the required columns, else score every worksheet by column hits.
+    """
+    sheetnames = list(wb.sheetnames)
+    if not sheetnames:
+        raise ValueError("ملف Excel لا يحتوي على أي أوراق عمل")
+    req = clean(requested)
+    if req and req in sheetnames:
+        return req
+
+    required = ("TERMID", "TRANDATE", "8", "MASK_PAN") if kind == "transactions" else ("TERMID",)
+    preferred = "MillsData" if kind == "mills" else "MillTRans"
+
+    def score_sheet(name: str):
+        ws = wb[name]
+        try:
+            first_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
+        except StopIteration:
+            return None
+        if not first_row:
+            return None
+        cols = column_mapping(first_row)
+        req_hits = sum(1 for f in required if cols.get(f) is not None)
+        total_hits = sum(1 for v in cols.values() if v is not None)
+        all_req = 1 if req_hits == len(required) else 0
+        pref = 1 if name == preferred else 0
+        if kind == "mills":
+            mills_hits = sum(1 for f in ("MILL_NAME", "REGION") if cols.get(f) is not None)
+            tx_only = sum(1 for f in ("MASK_PAN", "TRANDATE", "8", "RESPCODE") if cols.get(f) is not None)
+            return (all_req, req_hits, mills_hits - tx_only, total_hits, pref)
+        return (all_req, req_hits, 0, total_hits, pref)
+
+    best_name = None
+    best_score = (0, 0, -999, 0, 0)
+    for name in sheetnames:
+        sc = score_sheet(name)
+        if sc and sc > best_score:
+            best_score = sc
+            best_name = name
+
+    if best_name and best_score[1] > 0:
+        if best_score[0] == 1:
+            return best_name
+        # If none had all required columns, still prefer a single-sheet workbook or raise clearly
+        if len(sheetnames) == 1:
+            return sheetnames[0]
+        return best_name
+    if len(sheetnames) == 1:
+        return sheetnames[0]
+    raise ValueError("تعذر تحديد الشيت تلقائيًا. الأوراق الموجودة: " + ", ".join(sheetnames))
+
+
+def xlsx_rows(path, sheet: str = "", kind: str = "transactions"):
     w = load_workbook(path, read_only=True, data_only=True)
     try:
-        if sheet not in w.sheetnames:
-            raise ValueError("الشيت غير موجود: " + sheet)
-        yield from w[sheet].iter_rows(values_only=True)
+        chosen = detect_best_sheet(w, kind=kind, requested=sheet)
+        yield from w[chosen].iter_rows(values_only=True)
     finally:
         w.close()
 
@@ -99,8 +154,8 @@ def validate_core_columns(cols, kind: str = "transactions") -> None:
         raise ValueError("أعمدة أساسية مفقودة ولا يمكن استيراد الملف بأمان: " + ", ".join(absent))
 
 
-def import_mills(path, sheet: str = "MillsData"):
-    it = iter(xlsx_rows(path, sheet))
+def import_mills(path, sheet: str = ""):
+    it = iter(xlsx_rows(path, sheet, kind="mills"))
     try:
         cols = column_mapping(next(it))
     except StopIteration:
@@ -136,8 +191,8 @@ def import_mills(path, sheet: str = "MillsData"):
     return {"inserted_or_updated": total, "skipped": skipped}
 
 
-def import_transactions(path, sheet: str = "MillTRans", filename=None):
-    it = iter(xlsx_rows(path, sheet))
+def import_transactions(path, sheet: str = "", filename=None):
+    it = iter(xlsx_rows(path, sheet, kind="transactions"))
     cols = column_mapping(next(it))
     validate_core_columns(cols)
     bid = str(uuid.uuid4())
@@ -227,9 +282,8 @@ def import_transactions(path, sheet: str = "MillTRans", filename=None):
 def stream_import_transactions(bid: str, path: str, sheet: str, filename: str) -> None:
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
-        if sheet not in wb.sheetnames:
-            raise ValueError("الشيت غير موجود: " + sheet)
-        ws = wb[sheet]
+        chosen = detect_best_sheet(wb, kind="transactions", requested=sheet)
+        ws = wb[chosen]
         total = max(0, (ws.max_row or 1) - 1)
         iterator = ws.iter_rows(values_only=True)
         try:

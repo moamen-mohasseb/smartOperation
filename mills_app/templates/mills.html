@@ -1,4 +1,4 @@
-﻿{% extends 'base.html' %}{% block content %}<div class="heading"><div><h1>بيانات المطاحن</h1><p>محافظة {{selected_region}} • من {{month_start}} إلى {{month_end}} • قائمة الأجهزة والمطاحن المسجلة والمستوردة</p></div>{% if can_add %}<a class="btn" href="{{ request.script_root }}/uploads">تحديث بيانات المطاحن</a>{% endif %}</div>{% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
+{% extends 'base.html' %}{% block content %}<div class="heading"><div><h1>بيانات المطاحن</h1><p>محافظة {{selected_region}} • من {{month_start}} إلى {{month_end}} • قائمة الأجهزة والمطاحن المسجلة والمستوردة</p></div>{% if can_add %}<a class="btn" href="{{ request.script_root }}/uploads">تحديث بيانات المطاحن</a>{% endif %}</div>{% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
  <h2>إضافة مطحن جديد</h2>
  <p class="hint">للمدير ولمن مُنح صلاحية الإضافة — يُضاف المطحن دون تعديل بيانات المطاحن أو الحركات الموجودة.</p>
  <form action="{{ url_for('mills_admin.add_mill_manual') }}" method="post" class="uploadform">
@@ -10,6 +10,26 @@
   <label>الحالة<select name="status"><option value="نشط">نشط</option><option value="متوقف">متوقف</option></select></label>
   <button class="btn" type="submit">حفظ المطحن الجديد</button>
  </form>
-</section>{% endif %}<section class="panel"><div class="tablewrap"><table><thead><tr><th>الجهاز</th><th>اسم المطحن / التاجر</th><th>المحافظة</th><th>الحالة</th><th>الحركات</th><th>المبالغ</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="{{ request.script_root }}/transactions?terminal={{r.terminal_id}}">{{r.terminal_id}}</a></td><td>{{r.mill_name}}</td><td>{{r.region}}</td><td>{{r.status}}</td><td>{{r.n|number}}</td><td>{{r.amount|egp}}</td></tr>{% else %}<tr><td colspan="6">لا توجد مطاحن بعد</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+</section>{% endif %}{% if can_link_merchant and rows and all_merchants %}<section class="panel" style="margin-bottom:18px;padding:18px">
+ <h2>ربط مطحن بتاجر (يدويًا)</h2>
+ <p class="hint">يمكن ربط أي مطحن بأي تاجر في نظام التجار حتى لو لم يشتركا في الاسم أو المحافظة أو رقم الجهاز، وسيظهر كل منهما في لوحة الآخر.</p>
+ <form action="{{ url_for('mills_admin.link_merchant') }}" method="post" class="uploadform">
+  <input type="hidden" name="csrf_token" value="{{ mills_link_csrf }}">
+  <label>المطحن
+   <select name="terminal_id" required style="min-width:220px">
+    <option value="">— اختر المطحن —</option>
+    {% for r in rows %}<option value="{{ r.terminal_id }}">{{ r.terminal_id }} — {{ r.mill_name }} ({{ r.region }})</option>{% endfor %}
+   </select>
+  </label>
+  <label>التاجر
+   <select name="merchant_id" required style="min-width:240px">
+    <option value="">— اختر التاجر —</option>
+    {% for mc in all_merchants %}<option value="{{ mc.id }}">#{{ mc.id }} — {{ mc.name }}{% if mc.governorate %} ({{ mc.governorate }}){% endif %}</option>{% endfor %}
+   </select>
+  </label>
+  <label>ملاحظة (اختياري)<input name="note" maxlength="300" placeholder="سبب الربط"></label>
+  <button class="btn" type="submit">🔗 ربط المطحن بالتاجر</button>
+ </form>
+</section>{% endif %}<section class="panel"><div class="tablewrap"><table><thead><tr><th>الجهاز (PK)</th><th>اسم المطحن / التاجر</th><th>المحافظة</th><th>الحالة</th><th>التاجر المرتبط (FK)</th><th>الحركات</th><th>المبالغ</th></tr></thead><tbody>{% for r in rows %}{% set mlinks = linked_by_term.get(r.terminal_id, []) %}<tr><td><a href="{{ request.script_root }}/transactions?terminal={{r.terminal_id}}">{{r.terminal_id}}</a></td><td>{{r.mill_name}}</td><td>{{r.region}}</td><td>{{r.status}}</td><td>{% if r.get('merchant_id') %}<div style="margin-bottom:2px"><small class="hint">FK: </small>{% if can_view_merchants %}<a href="/merchant-system/merchant/{{ r.get('merchant_id') }}"><b>#{{ r.get('merchant_id') }}</b></a>{% else %}<b>#{{ r.get('merchant_id') }}</b>{% endif %}</div>{% endif %}{% for lm in mlinks %}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px">{% if can_view_merchants %}<a href="/merchant-system/merchant/{{ lm.merchant_id }}">{{ lm.name }}</a>{% else %}<span>{{ lm.name }}</span>{% endif %}{% if lm.governorate %}<small class="hint">({{ lm.governorate }})</small>{% endif %}{% if lm.note %}<small class="hint">— {{ lm.note }}</small>{% endif %}{% if can_link_merchant %}<form action="{{ url_for('mills_admin.unlink_merchant') }}" method="post" style="display:inline" onsubmit="return confirm('إلغاء الربط بين {{ r.terminal_id }} والتاجر {{ lm.name }}؟')"><input type="hidden" name="csrf_token" value="{{ mills_link_csrf }}"><input type="hidden" name="terminal_id" value="{{ r.terminal_id }}"><input type="hidden" name="merchant_id" value="{{ lm.merchant_id }}"><button type="submit" style="font-size:11px;padding:1px 6px;cursor:pointer">إلغاء</button></form>{% endif %}</div>{% else %}{% if not r.get('merchant_id') %}<span class="hint">—</span>{% endif %}{% endfor %}</td><td>{{r.n|number}}</td><td>{{r.amount|egp}}</td></tr>{% else %}<tr><td colspan="7">لا توجد مطاحن بعد</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
 
 

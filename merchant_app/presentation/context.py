@@ -9,6 +9,8 @@ PERM_RULES = {
     "merchants.reject_merchant": "merchants_add",
     "merchants.unreject_merchant": "merchants_add",
     "merchants.edit_merchant": "merchants_edit",
+    "merchants.link_mill": "merchants_edit",
+    "merchants.unlink_mill": "merchants_edit",
     "merchants.delete_key": "merchants_delete",
     "uploads.delete_batch": "merchants_delete",
 }

@@ -6,7 +6,14 @@ from flask import Blueprint, flash, redirect, render_template, request, session,
 
 from mills_app.application.import_service import clean
 from mills_app.infrastructure.db import conn
-from mills_app.presentation.context import CODE_FIELDS, can, cleanup_filter, deny, region_filter
+from mills_app.presentation.context import CODE_FIELDS, can, cleanup_filter, current_region, deny, region_filter
+from smart.infrastructure.db.mill_merchant_link_repo import (
+    ensure_link_schema,
+    link_mill_merchant,
+    links_by_terminal,
+    list_all_merchants,
+    unlink_mill_merchant,
+)
 
 bp = Blueprint("mills_admin", __name__)
 
@@ -15,7 +22,10 @@ bp = Blueprint("mills_admin", __name__)
 def mills():
     if "mills_add_csrf" not in session:
         session["mills_add_csrf"] = secrets.token_urlsafe(24)
+    if "mills_link_csrf" not in session:
+        session["mills_link_csrf"] = secrets.token_urlsafe(24)
     rf, ra = region_filter()
+    region = current_region()
     with conn() as c:
         rows = [
             dict(r)
@@ -27,7 +37,74 @@ def mills():
                 ra,
             )
         ]
-    return render_template("mills.html", rows=rows)
+        linked_by_term = links_by_terminal(c, [r["terminal_id"] for r in rows])
+        all_merchants = list_all_merchants(c, prefer_region="" if region == "الكل" else region)
+    return render_template(
+        "mills.html",
+        rows=rows,
+        linked_by_term=linked_by_term,
+        all_merchants=all_merchants,
+        can_link_merchant=can("mills_add"),
+        can_view_merchants=can("merchants_view"),
+        mills_link_csrf=session["mills_link_csrf"],
+    )
+
+
+@bp.route("/mills/link-merchant", methods=["POST"])
+def link_merchant():
+    if not can("mills_add"):
+        return deny()
+    if not hmac.compare_digest(str(request.form.get("csrf_token", "")), str(session.get("mills_link_csrf", ""))):
+        return ("طلب غير صالح. افتح صفحة المطاحن مجددًا وأعد المحاولة.", 400)
+    terminal = clean(request.form.get("terminal_id")).upper()
+    raw_mid = clean(request.form.get("merchant_id"))
+    note = clean(request.form.get("note"))
+    try:
+        merchant_id = int(raw_mid)
+    except (TypeError, ValueError):
+        merchant_id = 0
+    if not terminal or merchant_id <= 0:
+        flash("يرجى اختيار المطحن والتاجر معًا.", "error")
+        return redirect(url_for("mills_admin.mills"))
+    with conn() as c:
+        if not c.execute("SELECT 1 FROM mills_profile WHERE terminal_id=?", (terminal,)).fetchone():
+            flash(f"رقم الجهاز {terminal} غير موجود.", "error")
+            return redirect(url_for("mills_admin.mills"))
+        has_merchants = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mch_merchants'").fetchone()
+        if not has_merchants or not c.execute("SELECT 1 FROM mch_merchants WHERE id=?", (merchant_id,)).fetchone():
+            flash(f"التاجر رقم {merchant_id} غير موجود في نظام التجار.", "error")
+            return redirect(url_for("mills_admin.mills"))
+        ensure_link_schema(c)
+        created = link_mill_merchant(c, terminal, merchant_id, note=note, created_by=request.environ.get("smart.account", ""))
+    if created:
+        flash(f"تم ربط المطحن {terminal} بالتاجر #{merchant_id} بنجاح.", "ok")
+    else:
+        flash(f"المطحن {terminal} مرتبط بالفعل بالتاجر #{merchant_id}.", "ok")
+    return redirect(url_for("mills_admin.mills"))
+
+
+@bp.route("/mills/unlink-merchant", methods=["POST"])
+def unlink_merchant():
+    if not can("mills_add"):
+        return deny()
+    if not hmac.compare_digest(str(request.form.get("csrf_token", "")), str(session.get("mills_link_csrf", ""))):
+        return ("طلب غير صالح. افتح صفحة المطاحن مجددًا وأعد المحاولة.", 400)
+    terminal = clean(request.form.get("terminal_id")).upper()
+    try:
+        merchant_id = int(clean(request.form.get("merchant_id")))
+    except (TypeError, ValueError):
+        merchant_id = 0
+    if not terminal or merchant_id <= 0:
+        flash("بيانات إلغاء الربط غير مكتملة.", "error")
+        return redirect(url_for("mills_admin.mills"))
+    with conn() as c:
+        ensure_link_schema(c)
+        removed = unlink_mill_merchant(c, terminal, merchant_id)
+    if removed:
+        flash(f"تم إلغاء الربط بين {terminal} والتاجر #{merchant_id}.", "ok")
+    else:
+        flash("لم يتم العثور على رابط مطابق.", "error")
+    return redirect(url_for("mills_admin.mills"))
 
 
 @bp.route("/mills/new", methods=["POST"])

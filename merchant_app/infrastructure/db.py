@@ -48,6 +48,16 @@ CREATE TABLE IF NOT EXISTS mch_edit_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT, merchant_id INTEGER, field TEXT,
   old_value TEXT, new_value TEXT, changed_by TEXT, changed_at TEXT);
 CREATE INDEX IF NOT EXISTS mch_ix_edit_m ON mch_edit_log(merchant_id);
+CREATE TABLE IF NOT EXISTS mill_merchant_links(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  terminal_id TEXT NOT NULL,
+  merchant_id INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(terminal_id, merchant_id));
+CREATE INDEX IF NOT EXISTS ix_mml_terminal ON mill_merchant_links(terminal_id);
+CREATE INDEX IF NOT EXISTS ix_mml_merchant ON mill_merchant_links(merchant_id);
 """
 
 LEGACY_TABLES = (
@@ -107,10 +117,13 @@ def import_legacy() -> None:
 
 
 def init_db() -> None:
+    from smart.infrastructure.db.mill_merchant_link_repo import ensure_fk_columns
+
     ensure_dirs()
     c = open_sqlite(DB_PATH, timeout_seconds=30)
     try:
         c.executescript(MERCHANT_SCHEMA)
+        ensure_fk_columns(c)
         c.commit()
     finally:
         c.close()

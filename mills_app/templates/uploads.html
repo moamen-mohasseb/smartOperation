@@ -1,27 +1,17 @@
-﻿{% extends 'base.html' %}
+{% extends 'base.html' %}
 {% block content %}
-{% if can_add %}<section class="panel" style="margin-bottom:18px;padding:18px">
-  <h2>مطابقة تقرير Excel مع قاعدة البيانات</h2>
-  <p>يمكن مقارنة الحركات الواردة في الملف الأصلي مع الشهر والمحافظة المختارين دون تعديل المعاملات.</p>
-  <form action="{{ url_for('imports.reconcile') }}" method="post" enctype="multipart/form-data" style="display:flex;gap:12px;flex-wrap:wrap">
-    <input name="file" type="file" accept=".xlsx" required>
-    <input name="sheet" value="MillTRans" aria-label="اسم شيت الحركات">
-    <button class="btn" type="submit">تنزيل تقرير المطابقة Excel</button>
-  </form>
-</section>{% endif %}
 <div class="heading"><div><h1>استيراد البيانات</h1><p>رفع ملفات تعريف المطاحن أو الحركات اليومية بصيغة XLSX</p></div></div>
 {% if can_add %}<section class="panel">
   <form action="{{ url_for('imports.uploads') }}" method="post" enctype="multipart/form-data" class="uploadform">
     <label>نوع الملف
-      <select name="kind" id="kind" onchange="document.getElementById('sheet').value=this.value==='mills'?'MillsData':'MillTRans'">
+      <select name="kind" id="kind">
         <option value="transactions">الحركات اليومية</option><option value="mills">تعريف المطاحن</option>
       </select>
     </label>
-    <label>اسم الشيت<input name="sheet" id="sheet" value="MillTRans"></label>
     <label>ملف Excel<input name="file" type="file" accept=".xlsx" required></label>
     <button class="btn" type="submit">بدء الاستيراد</button>
   </form>
-  <p class="hint">ابدأ باستيراد MillsData ثم MillTRans عند الاستخدام الأول. لا تُكرر الحركات المطابقة عند إعادة رفعها.</p>
+  <p class="hint">يتم اختيار الشيت المناسب تلقائيًا من أعمدة الملف. لا تُكرر الحركات المطابقة عند إعادة رفعها.</p>
 </section>{% else %}<section class="panel"><p class="hint">حسابك لا يملك صلاحية إضافة بيانات المطاحن. يمكنك استعراض سجل الاستيراد فقط.</p></section>{% endif %}
 <section class="panel">
   <h3>مهام الاستيراد في الخلفية</h3>

@@ -32,11 +32,15 @@ def upload():
                     items.append((name, kind, info))
             except Exception as e:
                 results.append(dict(error=True, filename=name, msg=f"{type(e).__name__}: {e}"))
-        order = {"request": 0, "response": 1, "transactions": 2}
+        order = {"request": 0, "response": 1, "merchants_export": 2, "transactions": 3}
         items.sort(key=lambda x: (order[x[1]], x[0]))
+        who = request.environ.get("smart.account", "")
         for name, kind, info in items:
             try:
-                res = PROCESSORS[kind](conn, name, info)
+                if kind == "merchants_export":
+                    res = PROCESSORS[kind](conn, name, info, changed_by=who)
+                else:
+                    res = PROCESSORS[kind](conn, name, info)
                 conn.commit()
                 results.append(res)
             except Exception as e:

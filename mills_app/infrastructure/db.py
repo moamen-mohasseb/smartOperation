@@ -51,6 +51,17 @@ CREATE INDEX IF NOT EXISTS ix_tx_pan_status_day ON mill_transactions(masked_pan,
 CREATE INDEX IF NOT EXISTS ix_tx_alert ON mill_transactions(terminal_id, masked_pan, transaction_day, amount_cents);
 CREATE INDEX IF NOT EXISTS ix_tx_batch ON mill_transactions(upload_batch_id);
 CREATE INDEX IF NOT EXISTS ix_import_jobs_status ON import_jobs(status);
+CREATE TABLE IF NOT EXISTS mill_merchant_links(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    terminal_id TEXT NOT NULL,
+    merchant_id INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(terminal_id, merchant_id)
+);
+CREATE INDEX IF NOT EXISTS ix_mml_terminal ON mill_merchant_links(terminal_id);
+CREATE INDEX IF NOT EXISTS ix_mml_merchant ON mill_merchant_links(merchant_id);
 """
 
 EXTRA_MILLS = [
@@ -113,10 +124,13 @@ def seed_extra_mills(c) -> None:
 
 
 def init_db() -> None:
+    from smart.infrastructure.db.mill_merchant_link_repo import ensure_fk_columns
+
     ensure_dirs()
     enable_wal()
     with conn() as c:
         c.executescript(MILLS_SCHEMA)
+        ensure_fk_columns(c)
         c.execute(
             "UPDATE import_jobs SET status='interrupted', "
             "error_message='توقفت المهمة نتيجة إغلاق البرنامج. يرجى إعادة رفع الملف' "

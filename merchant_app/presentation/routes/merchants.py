@@ -8,6 +8,13 @@ from merchant_app.infrastructure.db import get_db
 from merchant_app.infrastructure.repositories.merchant_repository import EDIT_FIELDS, SEARCH_M, relink, upsert_key
 from merchant_app.presentation.context import PAGE_SIZE, cur_gov, cur_month, paged, period
 from merchant_app.presentation.exporters import xlsx_response
+from smart.infrastructure.db.mill_merchant_link_repo import (
+    ensure_link_schema,
+    link_mill_merchant,
+    list_all_mills,
+    mills_for_merchant,
+    unlink_mill_merchant,
+)
 
 bp = Blueprint("merchants", __name__)
 
@@ -71,13 +78,15 @@ def merchants():
                 "التجار": (
                     [
                         "#", "التاجر", "الاسم الإنجليزي", "الحالة", "سبب الرفض", "الرقم القومي", "الهاتف", "المحافظة", "النشاط", "الخدمة", "العنوان",
-                        "نوع الماكينة", "مسلسل الماكينة", "كود ضامن", "البنك", "IBAN", "TID CICO (H)", "TID PSP (SM)", "عدد العمليات", "إجمالي المبلغ",
+                        "نوع الماكينة", "مسلسل الماكينة", "كود ضامن", "البنك", "IBAN", "TID CICO (H)", "TID PSP (SM)", "كود المطحن (FK)", "عدد العمليات", "إجمالي المبلغ",
                     ],
                     [
                         (
                             m["id"], m["name_ar"], m["name_en"], status_ar(m, m["nkeys"]), m["reject_reason"], m["national_id"], m["phone"],
                             m["governorate"], m["activity"], m["service"], m["address"], m["machine_type"], m["machine_serial"],
-                            m["guarantor_code"], m["bank"], m["iban"], m["cico_tids"], m["psp_tids"], m["tx_count"], m["tx_sum"],
+                            m["guarantor_code"], m["bank"], m["iban"], m["cico_tids"], m["psp_tids"],
+                            (m["mill_terminal_id"] if "mill_terminal_id" in m.keys() else ""),
+                            m["tx_count"], m["tx_sum"],
                         )
                         for m in data
                     ],
@@ -110,9 +119,12 @@ def merchant(mid: int):
         pa,
     ).fetchall()
     txs = db.execute(f"SELECT * FROM mch_transactions WHERE merchant_id=?{dsql} ORDER BY local_date DESC, local_time DESC LIMIT 100", pa).fetchall()
+    linked_mills = mills_for_merchant(db, mid, d1, d2)
     if request.args.get("export"):
         alltx = db.execute(f"SELECT * FROM mch_transactions WHERE merchant_id=?{dsql} ORDER BY local_date DESC, local_time DESC", pa).fetchall()
         labels = [
+            ("معرف التاجر (PK)", m["id"]),
+            ("كود المطحن (FK)", m["mill_terminal_id"] if "mill_terminal_id" in m.keys() else ""),
             ("التاجر", m["name_ar"]), ("الاسم الإنجليزي", m["name_en"]), ("الحالة", status_ar(m, len(keys))), ("سبب الرفض", m["reject_reason"]),
             ("المحافظة", m["governorate"]), ("اسم المسئول", m["manager"]), ("الرقم القومي", m["national_id"]), ("الهاتف", m["phone"]),
             ("البريد", m["email"]), ("النشاط", m["activity"]), ("الخدمة", m["service"]), ("العنوان", m["address"]),
@@ -120,20 +132,78 @@ def merchant(mid: int):
             ("السجل التجاري", m["commercial_reg"]), ("البطاقة الضريبية", m["tax_card"]), ("الرخصة", m["license"]),
             ("البنك", m["bank"]), ("IBAN", m["iban"]), ("تاريخ التعاقد", m["contract_date"]),
         ]
-        return xlsx_response(
-            {
-                "بيانات التاجر": (["البند", "القيمة"], [(l, v) for l, v in labels if v]),
-                "المفاتيح": (["النوع", "TID", "MID"], [(k["key_type"], k["tid"], k["mid"]) for k in keys]),
-                "العمليات": (
-                    ["التاريخ", "الوقت", "النوع", "الخدمة", "المبلغ", "RefNum", "TID", "MID", "الكارت"],
-                    [(x["local_date"], x["local_time"], x["op_type"], x["service_type"], x["amount"], x["refnum"], x["termid"], x["entityid"], x["mask_pan"]) for x in alltx],
-                ),
-            },
-            f"merchant_{mid}.xlsx",
-        )
+        sheets = {
+            "بيانات التاجر": (["البند", "القيمة"], [(l, v) for l, v in labels if v]),
+            "المفاتيح": (["النوع", "TID", "MID"], [(k["key_type"], k["tid"], k["mid"]) for k in keys]),
+            "العمليات": (
+                ["التاريخ", "الوقت", "النوع", "الخدمة", "المبلغ", "RefNum", "TID", "MID", "الكارت"],
+                [(x["local_date"], x["local_time"], x["op_type"], x["service_type"], x["amount"], x["refnum"], x["termid"], x["entityid"], x["mask_pan"]) for x in alltx],
+            ),
+        }
+        if linked_mills:
+            sheets["المطاحن المرتبطة"] = (
+                ["رقم الجهاز", "اسم المطحن", "المحافظة", "الحالة", "عدد العمليات", "مبيعات المطحن (جنيه)", "ملاحظات"],
+                [(lm["terminal_id"], lm["mill_name"], lm["region"], lm["status"], lm["tx_count"], round((lm["sales_cents"] or 0) / 100.0, 2), lm["note"]) for lm in linked_mills],
+            )
+        return xlsx_response(sheets, f"merchant_{mid}.xlsx")
+    if "link_csrf" not in session:
+        session["link_csrf"] = secrets.token_urlsafe(24)
+    linked_tids = {lm["terminal_id"] for lm in linked_mills}
+    all_mills = list_all_mills(db, prefer_gov=m["governorate"] or "")
+    available_mills = [ml for ml in all_mills if ml["terminal_id"] not in linked_tids]
     jr = json.loads(m["raw_request"]) if m["raw_request"] else {}
     jp = json.loads(m["raw_response"]) if m["raw_response"] else {}
-    return render_template("merchant.html", m=m, keys=keys, stats=stats, txs=txs, jr=jr, jp=jp, d1=d1, d2=d2)
+    mill_fk = (m["mill_terminal_id"] or "") if "mill_terminal_id" in m.keys() else ""
+    return render_template(
+        "merchant.html",
+        m=m, keys=keys, stats=stats, txs=txs, jr=jr, jp=jp, d1=d1, d2=d2,
+        linked_mills=linked_mills, available_mills=available_mills,
+        link_csrf=session["link_csrf"], mill_fk=mill_fk,
+    )
+
+
+@bp.route("/merchant/<int:mid>/link-mill", methods=["POST"])
+def link_mill(mid: int):
+    db = get_db()
+    if not db.execute("SELECT 1 FROM mch_merchants WHERE id=?", (mid,)).fetchone():
+        abort(404)
+    if not hmac.compare_digest(str(request.form.get("csrf_token", "")), str(session.get("link_csrf", ""))):
+        abort(400)
+    terminal_id = request.form.get("terminal_id", "").strip().upper()
+    note = request.form.get("note", "").strip()
+    if not terminal_id:
+        flash("اختر مطحنًا أولاً", "err")
+        return redirect(url_for("merchants.merchant", mid=mid))
+    has_mills = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mills_profile'").fetchone()
+    if not has_mills or not db.execute("SELECT 1 FROM mills_profile WHERE terminal_id=?", (terminal_id,)).fetchone():
+        flash(f"المطحن رقم {terminal_id} غير مسجل في نظام المطاحن", "err")
+        return redirect(url_for("merchants.merchant", mid=mid))
+    ensure_link_schema(db)
+    who = request.environ.get("smart.account", "")
+    created = link_mill_merchant(db, terminal_id, mid, note=note, created_by=who)
+    db.commit()
+    if created:
+        flash(f"تم ربط التاجر بالمطحن {terminal_id} بنجاح", "ok")
+    else:
+        flash(f"المطحن {terminal_id} مرتبط بالفعل بهذا التاجر", "ok")
+    return redirect(url_for("merchants.merchant", mid=mid))
+
+
+@bp.route("/merchant/<int:mid>/unlink-mill/<path:terminal_id>", methods=["POST"])
+def unlink_mill(mid: int, terminal_id: str):
+    db = get_db()
+    if not db.execute("SELECT 1 FROM mch_merchants WHERE id=?", (mid,)).fetchone():
+        abort(404)
+    if not hmac.compare_digest(str(request.form.get("csrf_token", "")), str(session.get("link_csrf", ""))):
+        abort(400)
+    ensure_link_schema(db)
+    removed = unlink_mill_merchant(db, terminal_id, mid)
+    db.commit()
+    if removed:
+        flash(f"تم إلغاء الربط مع المطحن {terminal_id.strip().upper()}", "ok")
+    else:
+        flash("لم يتم العثور على رابط مطابق لإلغائه", "err")
+    return redirect(url_for("merchants.merchant", mid=mid))
 
 
 @bp.route("/merchant/<int:mid>/edit", methods=["GET", "POST"])

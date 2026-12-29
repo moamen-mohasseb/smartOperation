@@ -7,7 +7,104 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping, Sequence
 
+from smart.domain.text import AR_FOLD
+
 AMOUNT_COLUMN_PRIORITY = ("amount", "total_amount", "net_amount")
+MILL_KEYWORDS = ("mill", "مطحن")
+
+
+def is_mill_name(*values: str | None) -> bool:
+    """True when any provided name contains `mill` (case-insensitive) or `مطحن`."""
+    for value in values:
+        if not value:
+            continue
+        text = str(value).strip()
+        if not text:
+            continue
+        lowered = text.lower()
+        if "mill" in lowered or "مطحن" in text:
+            return True
+    return False
+
+
+def normalize_gov_key(value: str | None) -> str:
+    """Normalize Arabic/English governorate names across Mills and Merchants tables."""
+    text = str(value or "").strip().lower().translate(AR_FOLD)
+    text = text.replace("محافظه", "").replace("مرسي", "").replace("مرسى", "")
+    text = re.sub(r"[\s_\-]+", "", text)
+    aliases = {
+        "cario": "القاهره",
+        "cairo": "القاهره",
+        "menufia": "المنوفيه",
+        "monfya": "المنوفيه",
+        "menoufia": "المنوفيه",
+        "october": "الجيزه",
+        "alex": "الاسكندريه",
+        "alexandria": "الاسكندريه",
+        "luxor": "الاقصر",
+        "aswan": "اسوان",
+        "matrouh": "مطروح",
+        "marsamatrouh": "مطروح",
+    }
+    return aliases.get(text, text)
+
+
+def summarize_mill_payments(rows: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Aggregate per-mill transaction rows and return `(sorted_rows, totals)`.
+
+    Expected keys on each input row: `merchant_id`, `name`, `termid`, `gov`,
+    `op_type` (optional), `tx_count`, `total_amount`.
+    """
+    grouped: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in rows:
+        mid = row["merchant_id"]
+        termid = str(row["termid"] or "").strip()
+        name = str(row["name"] or "").strip() or termid or "—"
+        gov = str(row["gov"] or "").strip()
+        op_type = str(row["op_type"] or "").strip() if "op_type" in row.keys() else ""
+        key = ("m", int(mid)) if mid is not None else ("t", termid, name.lower())
+        item = grouped.get(key)
+        if item is None:
+            item = {
+                "merchant_id": int(mid) if mid is not None else None,
+                "name": name,
+                "termid": termid,
+                "gov": gov,
+                "types": set(),
+                "termids": set(),
+                "tx_count": 0,
+                "total_amount": 0.0,
+            }
+            grouped[key] = item
+        if not item["gov"] and gov:
+            item["gov"] = gov
+        if op_type:
+            item["types"].add(op_type)
+        if termid:
+            item["termids"].add(termid)
+        item["tx_count"] += int(row["tx_count"] or 0)
+        item["total_amount"] += float(row["total_amount"] or 0.0)
+
+    out: list[dict[str, Any]] = []
+    for item in grouped.values():
+        out.append(
+            {
+                "merchant_id": item["merchant_id"],
+                "name": item["name"],
+                "termid": ", ".join(sorted(item["termids"])),
+                "gov": item["gov"],
+                "types": ",".join(sorted(item["types"])),
+                "tx_count": item["tx_count"],
+                "total_amount": round(item["total_amount"], 2),
+            }
+        )
+    out.sort(key=lambda r: (-r["total_amount"], -r["tx_count"], r["name"]))
+    totals = {
+        "count": len(out),
+        "tx_count": sum(r["tx_count"] for r in out),
+        "total_amount": round(sum(r["total_amount"] for r in out), 2),
+    }
+    return out, totals
 
 
 def parse_merchant_amount(value: Any) -> float:

@@ -58,7 +58,7 @@ body{display:block;background:#fff;font-size:12px}main{padding:0}.card,.kpi{bord
 {% if gov_current %}محافظة <b>{{gov_current}}</b>{% endif %}{% if gov_current and month_current %} · {% endif %}{% if month_current %}شهر <b>{{month_current}}</b>{% endif %}
 — <a href="{{ url_for('dashboard.set_filters', next=request.full_path.split('?')[0]) }}">عرض الكل</a></div>{% endif %}
 <div class="toolbar noprint"><button type="button" onclick="window.print()">🖨 طباعة</button>
-{% if request.endpoint in ('dashboard','merchants','merchant','transactions') %}<a class="btn g" href="{{ request.script_root }}{{ request.path }}?{{ request.query_string.decode() }}{{ '&' if request.query_string }}export=1">⬇ تصدير Excel</a>{% endif %}</div>
+{% if request.endpoint in ('dashboard','dashboard.dashboard','merchants','merchants.merchants','merchant','merchants.merchant','transactions','transactions.transactions') %}<a class="btn g" href="{{ request.script_root }}{{ request.path }}?{{ request.query_string.decode() }}{{ '&' if request.query_string }}export=1">⬇ تصدير Excel</a>{% endif %}</div>
 <div class="printonly"><b>نظام التجار CICO &amp; PSP</b> — {% block ptitle %}{% endblock %}
 {% if gov_current %} · محافظة: {{gov_current}}{% endif %}{% if month_current %} · شهر: {{month_current}}{% endif %}
 · <span id="pd"></span></div><script>document.getElementById('pd').textContent=new Date().toLocaleString('ar-EG')</script>

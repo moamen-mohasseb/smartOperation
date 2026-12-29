@@ -4,7 +4,7 @@
 <label>الحالة<select name="status"><option value="">الكل</option>
 {% for v,t in [('responded','تم الرد'),('pending','بانتظار الرد'),('rejected','تم رفض الطلب'),('active','نشط (له عمليات)'),('inactive','تم الرد ولا عمليات'),('noreq','رد بدون طلب')] %}<option value="{{v}}" {{'selected' if status==v}}>{{t}}</option>{% endfor %}</select></label>
 <label>نوع المفتاح<select name="type"><option value="">الكل</option><option value="CICO" {{'selected' if typ=='CICO'}}>CICO</option><option value="PSP" {{'selected' if typ=='PSP'}}>PSP</option></select></label>
-<button>بحث</button></form>
+<button>بحث</button>{% if can_add %} <a class="btn g" href="{{url_for('uploads.upload')}}">⬆ تحديث من ملف Excel</a>{% endif %}</form>
 <div class="card tw"><table><tr><th>#</th><th>التاجر</th><th>الرقم القومي</th><th>الهاتف</th><th>المحافظة</th><th>النشاط</th><th>مفاتيح CICO (H)</th><th>مفاتيح PSP (SM)</th><th>الحالة</th><th>العمليات</th><th>المبلغ</th></tr>
 {% for m in rows %}<tr><td>{{m.id}}</td><td><a href="{{url_for('merchants.merchant',mid=m.id)}}">{{m.name_ar or m.name_en}}</a><br><small class="mut">{{m.name_en if m.name_ar}}</small></td>
 <td>{{m.national_id}}</td><td>{{m.phone}}</td><td>{{m.governorate}}</td><td>{{m.activity}}</td>

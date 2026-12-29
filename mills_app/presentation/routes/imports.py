@@ -11,7 +11,7 @@ from openpyxl.styles import Font, PatternFill
 from werkzeug.utils import secure_filename
 
 from mills_app.application.import_service import (
-    IMPORT_THREADS, QUEUE_LOCK, clean, column_mapping, dt, mapped_value, money, run_import_job, time_str, validate_core_columns,
+    IMPORT_THREADS, QUEUE_LOCK, clean, column_mapping, detect_best_sheet, dt, mapped_value, money, run_import_job, time_str, validate_core_columns,
 )
 from mills_app.infrastructure.db import BASE, conn, db_write_with_retry
 from mills_app.presentation.context import can, current_region, deny, month_range
@@ -152,8 +152,18 @@ def uploads():
                 _ = secure_filename(f.filename) or "upload.xlsx"
                 dest = BASE / "data" / ("incoming_" + bid + ".xlsx")
                 f.save(dest)
-                sheet = request.form.get("sheet") or ("MillsData" if kind == "mills" else "MillTRans")
+                requested_sheet = (request.form.get("sheet") or "").strip()
+                wb_probe = load_workbook(str(dest), read_only=True, data_only=True)
+                try:
+                    sheet = detect_best_sheet(wb_probe, kind=kind, requested=requested_sheet)
+                finally:
+                    wb_probe.close()
                 db_write_with_retry(lambda c: c.execute("INSERT INTO import_jobs(id,filename,kind,sheet,status) VALUES(?,?,?,?,?)", (bid, f.filename[:240], kind, sheet, "queued")))
+            except ValueError as exc:
+                if dest:
+                    dest.unlink(missing_ok=True)
+                flash("تعذر اختيار الشيت تلقائيًا: " + str(exc)[:180], "error")
+                return redirect(url_for("imports.uploads"))
             except sqlite3.OperationalError:
                 if dest:
                     dest.unlink(missing_ok=True)

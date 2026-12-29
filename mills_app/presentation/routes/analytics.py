@@ -3,11 +3,13 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 
 from mills_app.infrastructure.db import conn
 from mills_app.infrastructure.repositories.mills_repository import (
-    append_where, cards_analytics, conditions, duplicate_bucket, duplicate_sql, month_comparison, province_ranking,
+    append_where, cards_analytics, conditions, duplicate_bucket, duplicate_sql,
+    month_comparison, province_ranking, psp_mill_payments,
 )
 from mills_app.presentation.context import (
     DEFAULT_REGION, can, current_region, deny, is_luxor_staff, month_range, params, region_filter,
 )
+from smart.infrastructure.db.mill_merchant_link_repo import links_by_terminal
 
 bp = Blueprint("analytics", __name__)
 
@@ -93,15 +95,21 @@ def dashboard():
             )
         ]
         mill_summary = {"operations": sum(x["operations"] for x in mill_detail), "sales_cents": sum(x["sales_cents"] for x in mill_detail)}
+        linked_merchants_by_term = links_by_terminal(c, [x["terminal_id"] for x in mill_detail])
+        for item in mill_detail:
+            item["linked_merchants"] = linked_merchants_by_term.get(item["terminal_id"], [])
         card_daily, card_summary = cards_analytics(c, start, end, region)
         province_rank = [] if is_luxor_staff() else province_ranking(c, start, end)
         month_cmp = month_comparison(c, region, start, end)
+        psp_mills, psp_mills_summary = psp_mill_payments(c, start, end, region)
     return render_template(
         "dashboard.html",
         month_cmp=month_cmp, dday=int(end[8:10]), totals=totals, today=today, monthly=totals,
         last=last, alerts=alerts_row, top=top, daily=daily, status=status, hours=hours,
         mills=mills_count, window=window, mill_detail=mill_detail, mill_summary=mill_summary,
         card_daily=card_daily, card_summary=card_summary, province_rank=province_rank,
+        psp_mills=psp_mills, psp_mills_summary=psp_mills_summary,
+        can_view_merchants=can("merchants_view"),
     )
 
 
