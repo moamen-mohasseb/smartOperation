@@ -249,6 +249,7 @@ def save_entry(c,m,entry_id=None):
             note=s(request.form.get('note')),cash_source=s(request.form.get('cash_source')),
             payee=s(request.form.get('payee')),payment_method=s(request.form.get('payment_method')),
             invoice_no=s(request.form.get('invoice_no')),
+            allow_zero=entry_id is not None,
         )
     except DomainError:
         abort(400)
@@ -275,9 +276,12 @@ def edit_page(entry_id):
                 year,month=int(e_row['year']),int(e_row['month'])
                 _save_entry_via_uc(year,month,entry_id=entry_id,month_id_override=int(e_row['month_id']))
         except DomainError as exc:
-            if domain_error_status(exc)==409:
+            status=domain_error_status(exc)
+            if status==409:
                 flash(exc.message);return redirect(url_for('allowances.home'))
-            abort(domain_error_status(exc))
+            if status==400:
+                flash(exc.message);return redirect(url_for('cash.edit_page',entry_id=entry_id))
+            abort(status)
         flash('تم تحديث الحركة');return redirect(url_for('cash.ledger_page',year=year,month=month))
     with cdb() as c:
         e=c.execute('SELECT e.*,m.year,m.month FROM cash_entries e JOIN cash_months m ON m.id=e.month_id WHERE e.id=?',(entry_id,)).fetchone()

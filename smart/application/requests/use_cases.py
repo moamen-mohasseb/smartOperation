@@ -5,6 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Mapping
 
+from smart.application.ports.clock import Clock, SystemClock
 from smart.application.settlements.use_cases import refresh_all_snapshots
 from smart.domain.auth.entities import Actor
 from smart.domain.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -81,12 +82,13 @@ class SubmitReviewRequestUseCase:
 
 
 class DecideAdvanceRequestUseCase:
-    """Approves or rejects an employee advance request (fixes missing staff_requests.decide)."""
+    """Approves or rejects an employee advance request, issuing custody and treasury deduction on approval."""
 
-    def __init__(self, immediate_uow_factory: Callable[[], Any]) -> None:
+    def __init__(self, immediate_uow_factory: Callable[[], Any], clock: Clock | None = None) -> None:
         self._uow_factory = immediate_uow_factory
+        self._clock = clock or SystemClock()
 
-    def execute(self, actor: Actor, request_id: int, decision: str, manager_note: str | None) -> None:
+    def execute(self, actor: Actor, request_id: int, decision: str, manager_note: str | None) -> int | None:
         if not actor.is_manager_like:
             raise PermissionDeniedError()
         now_iso = datetime.now().isoformat(timespec="seconds")
@@ -97,10 +99,53 @@ class DecideAdvanceRequestUseCase:
             if req is None:
                 raise NotFoundError("الطلب غير موجود.")
             valid_status = validate_request_decision(decision, str(req["status"]))
+            advance_id: int | None = None
+            if valid_status == "approved":
+                employee_id = int(req["employee_id"])
+                amount_cents = int(req["amount_cents"] or 0)
+                if amount_cents <= 0:
+                    raise ValidationError("مبلغ العهدة يجب أن يكون رقمًا موجبًا.")
+                employee = uow.allowances.get_active_employee(employee_id)
+                if employee is None:
+                    raise ValidationError("الموظف غير موجود أو موقوف.")
+                paid_day = self._clock.today()
+                paid_date_iso = paid_day.isoformat()
+                voucher = f"REQ-{request_id}"
+                purpose = str(req["purpose"] or "")
+                month = uow.cash_write.get_or_create_month(paid_day.year, paid_day.month, create=True)
+                cash_entry_id = uow.cash_write.insert_entry(
+                    int(month["id"]),
+                    {
+                        "entry_date": paid_date_iso,
+                        "voucher": voucher,
+                        "description": f"عهدة معتمدة للموظف {employee['name']}",
+                        "category": "عهدة",
+                        "cash_in": 0.0,
+                        "cash_out": amount_cents / 100,
+                        "warning": "",
+                        "note": purpose,
+                        "cash_source": "",
+                        "payee": str(employee["name"]),
+                        "payment_method": "",
+                        "invoice_no": "",
+                    },
+                )
+                advance_id = uow.allowances.create_advance(
+                    employee_id, amount_cents, paid_date_iso, cash_entry_id, voucher, purpose
+                )
+                if uow.settlements.get_base():
+                    refresh_all_snapshots(uow, only_missing=False, from_date=paid_date_iso)
             uow.requests.decide_request(
-                request_id, valid_status, now_iso, actor_name, clean_note, valid_status
+                request_id,
+                valid_status,
+                now_iso,
+                actor_name,
+                clean_note,
+                valid_status,
+                advance_id=advance_id,
             )
             uow.commit()
+            return advance_id
 
 
 class HandleReviewActionUseCase:

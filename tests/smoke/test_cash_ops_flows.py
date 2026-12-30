@@ -145,6 +145,38 @@ def test_end_to_end_cash_allowances_and_requests_flows(tmp_path: Path):
         data={"csrf_token": c_csrf, "action": "add", "item_name": "شاي", "quantity": "2", "unit": "علبة", "unit_price": "50"},
     ).status_code == 302
 
+    # Editing an existing non-linked cash entry to 0 saves cleanly (no 400 Bad Request)
+    edit_zero_res = client.post(
+        "/cash/entry/3/edit",
+        data={
+            "csrf_token": c_csrf,
+            "entry_date": "2026-11-03",
+            "description": "شراء مستلزمات",
+            "category": "بوفيه",
+            "cash_in": "0",
+            "cash_out": "0",
+        },
+        follow_redirects=False,
+    )
+    assert edit_zero_res.status_code == 302
+    assert "/cash/ledger" in edit_zero_res.headers["Location"]
+    with open_sqlite(db_path) as c:
+        row3 = c.execute("SELECT cash_in, cash_out FROM cash_entries WHERE id=3").fetchone()
+        assert row3["cash_in"] == 0.0
+        assert row3["cash_out"] == 0.0
+    # Restore cash_out=100.00 before subsequent review-cancel assertion
+    assert client.post(
+        "/cash/entry/3/edit",
+        data={
+            "csrf_token": c_csrf,
+            "entry_date": "2026-11-03",
+            "description": "شراء مستلزمات",
+            "category": "بوفيه",
+            "cash_in": "0",
+            "cash_out": "100.00",
+        },
+    ).status_code == 302
+
     # Staff records a pooled expense split across advances 1 & 2 (FIFO: 283.50 + 116.50 = 400.00)
     with client.session_transaction() as sess:
         sess["role"] = "staff"
@@ -195,11 +227,72 @@ def test_end_to_end_cash_allowances_and_requests_flows(tmp_path: Path):
     assert "/staff-cash/manager/1/decide" in mgr_html
     m_csrf = _grab(mgr_html, "csrf")
 
-    # Approve advance request #1
+    # Approve advance request #1 and verify it deducts from treasury AND credits employee balance
+    with open_sqlite(db_path) as c:
+        before_balance = allowances_mod.employee_balance(c, 1)
+        before_cash_count = c.execute("SELECT COUNT(*) FROM cash_entries").fetchone()[0]
+
     assert client.post(
         "/staff-cash/manager/1/decide",
         data={"csrf": m_csrf, "decision": "approved", "manager_note": "موافق"},
     ).status_code == 302
+
+    with open_sqlite(db_path) as c:
+        req1 = c.execute("SELECT * FROM staff_cash_requests WHERE id=1").fetchone()
+        assert req1["status"] == "approved"
+        assert req1["advance_id"] is not None
+        adv = c.execute("SELECT * FROM staff_advances WHERE id=?", (req1["advance_id"],)).fetchone()
+        assert adv is not None
+        assert adv["employee_id"] == 1
+        assert adv["amount_cents"] == 20000
+        assert adv["voucher"] == "REQ-1"
+        assert adv["note"] == "مصروفات نقل"
+        assert adv["cash_entry_id"] is not None
+        cash_entry = c.execute("SELECT * FROM cash_entries WHERE id=?", (adv["cash_entry_id"],)).fetchone()
+        assert cash_entry is not None
+        assert cash_entry["cash_in"] == 0.0
+        assert cash_entry["cash_out"] == 200.0
+        assert cash_entry["category"] == "عهدة"
+        assert cash_entry["payee"] == "صباح مسعود"
+        assert cash_entry["voucher"] == "REQ-1"
+        assert c.execute("SELECT COUNT(*) FROM cash_entries").fetchone()[0] == before_cash_count + 1
+        after_balance = allowances_mod.employee_balance(c, 1)
+        assert after_balance["received"] == before_balance["received"] + 20000
+        assert after_balance["remaining"] == before_balance["remaining"] + 20000
+
+    # Re-deciding an already approved request is rejected with 409
+    assert client.post(
+        "/staff-cash/manager/1/decide",
+        data={"csrf": m_csrf, "decision": "approved", "manager_note": "تكرار"},
+    ).status_code == 409
+
+    # Rejecting an advance request creates neither an advance nor a cash deduction
+    with client.session_transaction() as sess:
+        sess["role"] = "staff"
+        sess["account"] = "staff"
+        sess["staff_employee"] = 1
+    assert client.post(
+        "/staff-cash/request-advance",
+        data={"csrf": r_csrf, "amount": "150.00", "purpose": "طلب مرفوض"},
+    ).status_code == 302
+    with client.session_transaction() as sess:
+        sess["role"] = "manager"
+        sess["account"] = "manager"
+    with open_sqlite(db_path) as c:
+        before_reject_balance = allowances_mod.employee_balance(c, 1)
+        before_reject_cash_count = c.execute("SELECT COUNT(*) FROM cash_entries").fetchone()[0]
+        before_reject_adv_count = c.execute("SELECT COUNT(*) FROM staff_advances").fetchone()[0]
+    assert client.post(
+        "/staff-cash/manager/3/decide",
+        data={"csrf": m_csrf, "decision": "rejected", "manager_note": "غير لازم"},
+    ).status_code == 302
+    with open_sqlite(db_path) as c:
+        req3 = c.execute("SELECT * FROM staff_cash_requests WHERE id=3").fetchone()
+        assert req3["status"] == "rejected"
+        assert req3["advance_id"] is None
+        assert c.execute("SELECT COUNT(*) FROM cash_entries").fetchone()[0] == before_reject_cash_count
+        assert c.execute("SELECT COUNT(*) FROM staff_advances").fetchone()[0] == before_reject_adv_count
+        assert allowances_mod.employee_balance(c, 1)["remaining"] == before_reject_balance["remaining"]
 
     # Cancel cash entry #3 via review request #2 (soft-cancel keeps row, zeroes amount, logs audit)
     assert client.post(

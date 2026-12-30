@@ -70,7 +70,12 @@ class SQLiteSettlementRepo:
         self._c = conn
 
     def get_base(self) -> PeriodBase | None:
-        row = self._c.execute("SELECT * FROM cash_period_base WHERE id=1").fetchone()
+        try:
+            row = self._c.execute("SELECT * FROM cash_period_base WHERE id=1").fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return None
+            raise
         if row is None:
             return None
         return PeriodBase(

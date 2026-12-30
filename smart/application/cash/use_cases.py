@@ -74,6 +74,7 @@ class SaveCashEntryUseCase:
                 payee=payee,
                 payment_method=payment_method,
                 invoice_no=invoice_no,
+                allow_zero=entry_id is not None,
             )
             data = asdict(validated)
             if entry_id is None:

@@ -66,6 +66,7 @@ def validate_cash_entry_input(
     payee: str = "",
     payment_method: str = "",
     invoice_no: str = "",
+    allow_zero: bool = False,
 ) -> ValidatedCashEntry:
     desc = str(description or "").strip()
     cat = str(category or "").strip() or "مصروفات أخرى"
@@ -74,8 +75,10 @@ def validate_cash_entry_input(
 
     try:
         day = date.fromisoformat(stamp)
-        amount_in = round(float(raw_cash_in or 0), 2)
-        amount_out = round(float(raw_cash_out or 0), 2)
+        in_str = str(raw_cash_in if raw_cash_in is not None else "0").replace(",", "").strip() or "0"
+        out_str = str(raw_cash_out if raw_cash_out is not None else "0").replace(",", "").strip() or "0"
+        amount_in = round(float(in_str), 2)
+        amount_out = round(float(out_str), 2)
     except (ValueError, TypeError) as exc:
         raise ValidationError("بيانات التاريخ أو المبلغ غير صالحة.") from exc
 
@@ -88,7 +91,7 @@ def validate_cash_entry_input(
         or amount_out < 0
         or amount_in > 1e12
         or amount_out > 1e12
-        or (amount_in == 0 and amount_out == 0)
+        or (not allow_zero and amount_in == 0 and amount_out == 0)
         or (amount_in > 0 and amount_out > 0)
     ):
         raise ValidationError("يجب إدخال بيان صالح ومبلغ وارد أو منصرف فقط.")

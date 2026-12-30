@@ -306,7 +306,7 @@ def decide(request_id: int):
         abort(403)
     check_post()
     try:
-        _container().decide_advance_request.execute(
+        advance_id = _container().decide_advance_request.execute(
             current_actor(),
             request_id,
             request.form.get("decision", ""),
@@ -314,7 +314,11 @@ def decide(request_id: int):
         )
     except DomainError as exc:
         abort(domain_error_status(exc))
-    flash("تم تحديث قرار طلب العهدة.")
+    flash(
+        "تم اعتماد طلب العهدة وتسليمها للموظف وخصمها من الخزينة الرئيسية."
+        if advance_id is not None
+        else "تم رفض طلب العهدة."
+    )
     return redirect(url_for(".manager"))
 
 

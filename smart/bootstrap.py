@@ -123,6 +123,6 @@ def build_container(
         return_advance_cash=ReturnAdvanceCashUseCase(immediate_ops_uow_factory),
         submit_advance_request=SubmitAdvanceRequestUseCase(ops_uow_factory),
         submit_review_request=SubmitReviewRequestUseCase(ops_uow_factory),
-        decide_advance_request=DecideAdvanceRequestUseCase(immediate_ops_uow_factory),
+        decide_advance_request=DecideAdvanceRequestUseCase(immediate_ops_uow_factory, resolved_clock),
         handle_review_action=HandleReviewActionUseCase(immediate_ops_uow_factory),
     )

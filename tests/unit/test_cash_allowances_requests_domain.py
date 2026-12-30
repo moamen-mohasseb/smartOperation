@@ -56,6 +56,31 @@ def test_validate_cash_entry_and_warnings():
             raw_cash_out=20,
         )
 
+    # Zero-amount entry is rejected on creation by default, but allowed when editing (allow_zero=True)
+    with pytest.raises(ValidationError):
+        validate_cash_entry_input(
+            month_year=2026,
+            month_number=11,
+            entry_date="2026-11-10",
+            description="صفر جديد",
+            category="مصروفات أخرى",
+            raw_cash_in=0,
+            raw_cash_out=0,
+        )
+
+    zero_edited = validate_cash_entry_input(
+        month_year=2026,
+        month_number=11,
+        entry_date="2026-11-10",
+        description="تصفير حركة",
+        category="مصروفات أخرى",
+        raw_cash_in=0,
+        raw_cash_out=0,
+        allow_zero=True,
+    )
+    assert zero_edited.cash_in == 0.0
+    assert zero_edited.cash_out == 0.0
+
 
 def test_compute_ledger_running_balance():
     rows, total_in, total_out, closing = compute_ledger(

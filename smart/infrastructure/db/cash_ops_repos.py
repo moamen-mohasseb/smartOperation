@@ -494,13 +494,22 @@ class SQLiteRequestsRepo:
         return self._c.execute("SELECT * FROM staff_cash_requests WHERE id=?", (request_id,)).fetchone()
 
     def decide_request(
-        self, request_id: int, status: str, decided_at: str, decided_by: str, manager_note: str, decision_action: str
+        self,
+        request_id: int,
+        status: str,
+        decided_at: str,
+        decided_by: str,
+        manager_note: str,
+        decision_action: str,
+        *,
+        advance_id: int | None = None,
     ) -> None:
         self._c.execute(
             """UPDATE staff_cash_requests
-               SET status=?, decided_at=?, decided_by=?, manager_note=?, decision_action=?
-               WHERE id=?""",
-            (status, decided_at, decided_by, manager_note, decision_action, request_id),
+               SET status=?, decided_at=?, decided_by=?, manager_note=?, decision_action=?,
+                   advance_id=COALESCE(?, advance_id)
+               WHERE id=? AND status='pending'""",
+            (status, decided_at, decided_by, manager_note, decision_action, advance_id, request_id),
         )
 
     def log_review_decision(
